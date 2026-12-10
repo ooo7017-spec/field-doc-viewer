@@ -1,0 +1,47 @@
+import 'package:material_ui/material_ui.dart';
+import 'package:pdfrx/pdfrx.dart';
+
+import 'screens/home_screen.dart';
+import 'services/app_state.dart';
+
+Future<void> main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+  await pdfrxFlutterInitialize();
+  await AppState.init();
+  runApp(const FieldDocApp());
+}
+
+/// 현장 문서 뷰어 앱.
+class FieldDocApp extends StatelessWidget {
+  const FieldDocApp({super.key});
+
+  static const brand = Color(0xFF1F5FD1);
+
+  @override
+  Widget build(BuildContext context) {
+    final scheme = ColorScheme.fromSeed(seedColor: brand, primary: brand);
+    return MaterialApp(
+      title: '현장 문서',
+      debugShowCheckedModeBanner: false,
+      theme: ThemeData(
+        colorScheme: scheme,
+        scaffoldBackgroundColor: const Color(0xFFF4F6F8),
+        appBarTheme: const AppBarTheme(
+          backgroundColor: Colors.white,
+          foregroundColor: Color(0xFF16202B),
+          elevation: 0,
+          scrolledUnderElevation: 1,
+        ),
+        // 현장에서 장갑 낀 손으로도 누르기 쉽게 버튼을 크게
+        filledButtonTheme: FilledButtonThemeData(
+          style: FilledButton.styleFrom(minimumSize: const Size(64, 48)),
+        ),
+        outlinedButtonTheme: OutlinedButtonThemeData(
+          style: OutlinedButton.styleFrom(minimumSize: const Size(64, 48)),
+        ),
+        listTileTheme: const ListTileThemeData(minVerticalPadding: 12),
+      ),
+      home: const HomeScreen(),
+    );
+  }
+}

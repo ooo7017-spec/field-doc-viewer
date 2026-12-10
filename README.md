@@ -1,0 +1,48 @@
+# 현장 문서 (field-doc-viewer)
+
+녹색건축·제로에너지·BF 인증 현장에서 태블릿(갤럭시탭, 아이패드)으로 사무실 NAS의 문서를 열어 보고, 메모한 뒤, **원본은 그대로 두고 메모가 합쳐진 사본**을 저장하는 앱입니다.
+
+## 1단계에서 되는 것
+
+- 사무실 시놀로지 NAS(WebDAV) 폴더 탐색, 내 기기 파일 열기, 최근 파일
+- PDF 보기 (확대·페이지 이동), 사진 보기
+- 도면(DWG)·한글·엑셀·PPT: 같은 폴더에 **같은 이름의 PDF 출력본**이 있으면 그 PDF를 열어 줌
+- 메모: 펜, 형광펜, 글자, 지우개, 되돌리기 (손가락 하나로 그리고, 두 손가락으로 확대)
+- 사본 저장: 원본과 같은 NAS 폴더 / NAS 메모 폴더 / 내 기기
+  - PDF는 원본 내용(선·글자)을 그대로 유지한 채 메모를 덧그린 새 PDF
+  - 파일 이름 기본값: `원본이름_메모_2026-12-10.pdf`, 같은 이름이 있으면 `(2)`를 붙임
+
+## 갤럭시탭에 설치하기
+
+1. GitHub 저장소의 **Actions** 탭 → 가장 최근 "안드로이드 앱 빌드" 실행 → 아래쪽 **Artifacts**의 `field-doc-viewer-apk` 내려받기
+2. 압축을 풀어 나온 `app-release.apk`를 갤럭시탭으로 옮겨 실행
+3. "출처를 알 수 없는 앱 설치 허용"을 묻는 창이 나오면 허용
+
+## 시놀로지 NAS 준비 (한 번만)
+
+1. DSM → 패키지 센터 → **WebDAV Server** 설치
+2. WebDAV Server → **HTTPS 사용(포트 5006)** 체크
+3. 제어판 → 외부 액세스 → DDNS에서 `이름.synology.me` 주소 만들기
+4. 제어판 → 보안 → 인증서에서 Let's Encrypt 인증서 발급
+5. 공유기에서 5006 포트를 NAS로 포트포워딩
+6. 앱 오른쪽 위 설정 → 주소에 `https://이름.synology.me:5006`, NAS 아이디·비밀번호 입력 → 연결 시험 → 저장
+
+비밀번호는 기기의 보안 저장소(안드로이드 키스토어, iOS 키체인)에 암호화되어 저장됩니다.
+
+## 개발자용
+
+- Flutter 3.50.2 (Dart 3.14)
+- 주요 패키지: `pdfrx`(PDF 표시), `syncfusion_flutter_pdf`(사본 PDF에 메모 합치기), `webdav_client`(NAS), `file_picker`, `flutter_secure_storage`
+- 실행: `flutter pub get && flutter run`
+- 테스트: `flutter test`
+
+### 라이선스 참고
+
+- `syncfusion_flutter_pdf`는 Syncfusion 라이선스를 따릅니다. 연 매출 100만 달러 미만·개발자 5명 이하 등의 조건이면 무료 커뮤니티 라이선스를 받을 수 있습니다. 배포 전에 조건을 확인하세요.
+- 글자 메모용 글꼴 나눔고딕은 SIL Open Font License(`assets/fonts/NanumGothic-OFL.txt`)입니다.
+
+## 다음 단계 (2단계 예정)
+
+- 한글·엑셀·PPT를 NAS(DS923+ Container Manager)의 변환 도우미로 PDF 변환해 보기
+- 인터넷이 끊겼을 때 기기에 먼저 저장하고 나중에 NAS로 자동 업로드
+- 아이패드 설치 (애플 개발자 등록 필요)

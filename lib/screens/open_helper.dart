@@ -1,0 +1,142 @@
+import 'dart:io';
+
+import 'package:file_picker/file_picker.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+import 'package:path_provider/path_provider.dart';
+
+import '../models/file_item.dart';
+import '../services/app_state.dart';
+import '../services/nas_service.dart';
+import 'viewer_screen.dart';
+
+/// 파일을 여는 공통 흐름 (NAS 파일, 기기 파일, 최근 파일).
+class OpenHelper {
+  static const _viewable = {DocKind.pdf, DocKind.image};
+
+  /// NAS 목록에서 파일을 눌렀을 때.
+  /// PDF·사진은 바로 열고, 도면·한글·엑셀·PPT는 같은 폴더의 같은 이름 PDF(출력본)를 찾아 연다.
+  static Future<void> openNas(
+    BuildContext context,
+    NasService nas,
+    RemoteEntry entry,
+    List<RemoteEntry> siblings,
+  ) async {
+    var target = entry;
+    String? notice;
+    if (!_viewable.contains(entry.kind)) {
+      final base = p.basenameWithoutExtension(entry.name).toLowerCase();
+      final pdf = siblings.where((e) =>
+          !e.isDir &&
+          e.kind == DocKind.pdf &&
+          p.basenameWithoutExtension(e.name).toLowerCase() == base);
+      if (pdf.isEmpty) {
+        await _explainUnsupported(context, entry);
+        return;
+      }
+      target = pdf.first;
+      notice = '${kindLabel(entry.kind)} 파일의 PDF 출력본(${target.name})을 보여드려요.';
+    }
+    if (!context.mounted) return;
+    final local = await _withProgress(
+      context,
+      '${target.name} 내려받는 중',
+      (progress) => nas.download(target.path, onProgress: progress),
+    );
+    if (local == null || !context.mounted) return;
+    await _open(
+      context,
+      OpenedDocument(localPath: local, displayName: target.name, remotePath: target.path),
+      notice: notice,
+    );
+  }
+
+  /// 기기 파일 고르기.
+  static Future<void> pickFromDevice(BuildContext context) async {
+    final picked = await FilePicker.pickFiles(
+      type: FileType.custom,
+      allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png', 'webp'],
+    );
+    if (picked.isEmpty || !context.mounted) return;
+    final f = picked.first;
+    final dir = await getApplicationSupportDirectory();
+    final local = p.join(dir.path, 'device_files', f.name);
+    await Directory(p.dirname(local)).create(recursive: true);
+    await File(local).writeAsBytes(await f.xFile.readAsBytes());
+    if (!context.mounted) return;
+    await _open(context, OpenedDocument(localPath: local, displayName: f.name));
+  }
+
+  /// 최근 파일 다시 열기 (기기에 보관된 사본을 연다).
+  static Future<void> openRecent(BuildContext context, OpenedDocument d) async {
+    if (!await File(d.localPath).exists()) {
+      if (!context.mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('기기에 보관된 파일이 없어요. NAS에서 다시 열어 주세요.')),
+      );
+      return;
+    }
+    if (!context.mounted) return;
+    await _open(context, d);
+  }
+
+  static Future<void> _open(BuildContext context, OpenedDocument d, {String? notice}) async {
+    await AppState.instance.store.addRecent(d);
+    if (!context.mounted) return;
+    await Navigator.of(context).push(MaterialPageRoute(
+      builder: (_) => ViewerScreen(document: d, notice: notice),
+    ));
+  }
+
+  static Future<void> _explainUnsupported(BuildContext context, RemoteEntry e) {
+    final label = kindLabel(e.kind);
+    final msg = switch (e.kind) {
+      DocKind.dwg =>
+        '도면은 같은 폴더에 같은 이름의 PDF 출력본이 있으면 그걸 열어드려요.\n\n예: A-101.dwg 옆에 A-101.pdf\n\n사무실 캐드에서 PDF로 일괄 출력해 NAS에 함께 넣어 주세요.',
+      DocKind.hwp || DocKind.excel || DocKind.ppt =>
+        '$label 파일 직접 보기는 2단계에서 추가될 예정이에요.\n\n지금은 같은 폴더에 같은 이름의 PDF가 있으면 그걸 열어드려요.',
+      _ => '이 형식은 아직 열 수 없어요.',
+    };
+    return showDialog(
+      context: context,
+      builder: (c) => AlertDialog(
+        title: Text('$label 파일'),
+        content: Text(msg),
+        actions: [TextButton(onPressed: () => Navigator.pop(c), child: const Text('확인'))],
+      ),
+    );
+  }
+
+  /// 진행률 대화상자를 띄우고 작업을 실행한다. 실패하면 이유를 보여주고 null.
+  static Future<T?> _withProgress<T>(
+    BuildContext context,
+    String title,
+    Future<T> Function(void Function(int, int) progress) job,
+  ) async {
+    final value = ValueNotifier<double?>(null);
+    showDialog(
+      context: context,
+      barrierDismissible: false,
+      builder: (_) => AlertDialog(
+        title: Text(title, style: const TextStyle(fontSize: 16)),
+        content: ValueListenableBuilder<double?>(
+          valueListenable: value,
+          builder: (_, v, _) => LinearProgressIndicator(value: v),
+        ),
+      ),
+    );
+    try {
+      final r = await job((count, total) {
+        if (total > 0) value.value = count / total;
+      });
+      if (context.mounted) Navigator.of(context).pop();
+      return r;
+    } catch (e) {
+      if (context.mounted) {
+        Navigator.of(context).pop();
+        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
+      }
+      return null;
+    }
+  }
+}

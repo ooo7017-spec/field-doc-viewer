@@ -1,0 +1,343 @@
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart';
+import 'package:path/path.dart' as p;
+
+import '../models/file_item.dart';
+import '../services/app_state.dart';
+import '../services/nas_service.dart';
+import 'nas_settings_screen.dart';
+import 'open_helper.dart';
+
+enum _Source { nas, device }
+
+/// 첫 화면: NAS와 내 기기 파일을 고른다.
+class HomeScreen extends StatefulWidget {
+  const HomeScreen({super.key});
+
+  @override
+  State<HomeScreen> createState() => _HomeScreenState();
+}
+
+class _HomeScreenState extends State<HomeScreen> {
+  _Source _source = _Source.nas;
+
+  Future<void> _openSettings() async {
+    await Navigator.of(context).push(
+      MaterialPageRoute(builder: (_) => const NasSettingsScreen()),
+    );
+    setState(() {});
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: const Text('현장 문서', style: TextStyle(fontWeight: FontWeight.w700)),
+        actions: [
+          IconButton(
+            tooltip: 'NAS 설정',
+            icon: const Icon(Icons.settings_outlined),
+            onPressed: _openSettings,
+          ),
+          const SizedBox(width: 8),
+        ],
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(64),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+            child: SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<_Source>(
+                segments: const [
+                  ButtonSegment(value: _Source.nas, label: Text('사무실 NAS'), icon: Icon(Icons.dns_outlined)),
+                  ButtonSegment(value: _Source.device, label: Text('내 기기'), icon: Icon(Icons.tablet_android_outlined)),
+                ],
+                selected: {_source},
+                onSelectionChanged: (s) => setState(() => _source = s.first),
+              ),
+            ),
+          ),
+        ),
+      ),
+      body: SafeArea(
+        child: Center(
+          child: ConstrainedBox(
+            constraints: const BoxConstraints(maxWidth: 900),
+            child: _source == _Source.nas
+                ? ValueListenableBuilder<NasService?>(
+                    valueListenable: AppState.instance.nas,
+                    builder: (_, nas, _) => nas == null
+                        ? _NasEmpty(onSetup: _openSettings)
+                        : _NasBrowser(key: ValueKey(nas), nas: nas),
+                  )
+                : const _DeviceTab(),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _NasEmpty extends StatelessWidget {
+  const _NasEmpty({required this.onSetup});
+  final VoidCallback onSetup;
+
+  @override
+  Widget build(BuildContext context) {
+    return Center(
+      child: Padding(
+        padding: const EdgeInsets.all(32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            const Icon(Icons.dns_outlined, size: 56, color: Color(0xFF8A96A3)),
+            const SizedBox(height: 16),
+            const Text('아직 NAS가 연결되지 않았어요', style: TextStyle(fontSize: 18, fontWeight: FontWeight.w700)),
+            const SizedBox(height: 8),
+            const Text('NAS 주소와 계정을 한 번만 입력하면 다음부터 바로 열려요.', textAlign: TextAlign.center),
+            const SizedBox(height: 24),
+            FilledButton.icon(onPressed: onSetup, icon: const Icon(Icons.link), label: const Text('NAS 연결하기')),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+/// NAS 폴더 탐색.
+class _NasBrowser extends StatefulWidget {
+  const _NasBrowser({super.key, required this.nas});
+  final NasService nas;
+
+  @override
+  State<_NasBrowser> createState() => _NasBrowserState();
+}
+
+class _NasBrowserState extends State<_NasBrowser> {
+  String _dir = '/';
+  List<RemoteEntry>? _entries;
+  String? _error;
+  bool _loading = false;
+
+  @override
+  void initState() {
+    super.initState();
+    _load('/');
+  }
+
+  Future<void> _load(String dir) async {
+    setState(() {
+      _loading = true;
+      _error = null;
+    });
+    try {
+      final list = await widget.nas.list(dir);
+      if (!mounted) return;
+      setState(() {
+        _dir = dir;
+        _entries = list;
+      });
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _error = e.toString());
+    } finally {
+      if (mounted) setState(() => _loading = false);
+    }
+  }
+
+  List<(String, String)> get _crumbs {
+    final parts = _dir.split('/').where((s) => s.isNotEmpty).toList();
+    final out = <(String, String)>[('NAS', '/')];
+    var acc = '';
+    for (final part in parts) {
+      acc = '$acc/$part';
+      out.add((part, '$acc/'));
+    }
+    return out;
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final crumbs = _crumbs;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 12, 16, 4),
+          child: Row(children: [
+            const Icon(Icons.circle, size: 10, color: Color(0xFF1E8E5A)),
+            const SizedBox(width: 8),
+            Expanded(
+              child: Text(
+                '연결됨 · ${Uri.tryParse(widget.nas.settings.url)?.host ?? widget.nas.settings.url}',
+                style: const TextStyle(fontSize: 13, color: Color(0xFF3D4A57)),
+                overflow: TextOverflow.ellipsis,
+              ),
+            ),
+          ]),
+        ),
+        SizedBox(
+          height: 48,
+          child: ListView.separated(
+            padding: const EdgeInsets.symmetric(horizontal: 8),
+            scrollDirection: Axis.horizontal,
+            itemCount: crumbs.length,
+            separatorBuilder: (_, _) => const Center(child: Icon(Icons.chevron_right, size: 18, color: Color(0xFF8A96A3))),
+            itemBuilder: (_, i) => TextButton(
+              onPressed: i == crumbs.length - 1 ? null : () => _load(crumbs[i].$2),
+              child: Text(crumbs[i].$1),
+            ),
+          ),
+        ),
+        if (_loading) const LinearProgressIndicator(minHeight: 2),
+        Expanded(child: _body()),
+      ],
+    );
+  }
+
+  Widget _body() {
+    if (_error != null) {
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Text(_error!, textAlign: TextAlign.center),
+            const SizedBox(height: 16),
+            OutlinedButton(onPressed: () => _load(_dir), child: const Text('다시 시도')),
+          ]),
+        ),
+      );
+    }
+    final entries = _entries;
+    if (entries == null) return const SizedBox.shrink();
+    if (entries.isEmpty) return const Center(child: Text('빈 폴더예요'));
+    return RefreshIndicator(
+      onRefresh: () => _load(_dir),
+      child: ListView.separated(
+        padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
+        itemCount: entries.length,
+        separatorBuilder: (_, _) => const SizedBox(height: 6),
+        itemBuilder: (_, i) {
+          final e = entries[i];
+          return _FileTile(
+            name: e.name,
+            kind: e.isDir ? null : e.kind,
+            meta: e.isDir ? '폴더' : _meta(e.size, e.modified),
+            onTap: () => e.isDir
+                ? _load(e.path.endsWith('/') ? e.path : '${e.path}/')
+                : OpenHelper.openNas(context, widget.nas, e, entries),
+          );
+        },
+      ),
+    );
+  }
+}
+
+String _meta(int? size, DateTime? modified) {
+  final parts = <String>[];
+  if (size != null) {
+    parts.add(size > 1024 * 1024
+        ? '${(size / 1024 / 1024).toStringAsFixed(1)}MB'
+        : '${(size / 1024).ceil()}KB');
+  }
+  if (modified != null) parts.add(DateFormat('yyyy.MM.dd HH:mm').format(modified.toLocal()));
+  return parts.join(' · ');
+}
+
+/// 기기 파일 + 최근 파일.
+class _DeviceTab extends StatefulWidget {
+  const _DeviceTab();
+
+  @override
+  State<_DeviceTab> createState() => _DeviceTabState();
+}
+
+class _DeviceTabState extends State<_DeviceTab> {
+  @override
+  Widget build(BuildContext context) {
+    final recent = AppState.instance.store.recent();
+    return ListView(
+      padding: const EdgeInsets.all(16),
+      children: [
+        FilledButton.icon(
+          onPressed: () async {
+            await OpenHelper.pickFromDevice(context);
+            if (mounted) setState(() {});
+          },
+          icon: const Icon(Icons.folder_open),
+          label: const Text('기기에서 파일 열기 (PDF · 사진)'),
+        ),
+        const SizedBox(height: 24),
+        const Text('최근 연 파일', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
+        const SizedBox(height: 8),
+        if (recent.isEmpty)
+          const Padding(
+            padding: EdgeInsets.symmetric(vertical: 24),
+            child: Text('아직 연 파일이 없어요.', style: TextStyle(color: Color(0xFF5B6875))),
+          ),
+        for (final d in recent) ...[
+          _FileTile(
+            name: d.displayName,
+            kind: kindOf(d.displayName),
+            meta: d.fromNas ? 'NAS · ${p.posix.dirname(d.remotePath!)}' : '내 기기',
+            onTap: () async {
+              await OpenHelper.openRecent(context, d);
+              if (mounted) setState(() {});
+            },
+          ),
+          const SizedBox(height: 6),
+        ],
+      ],
+    );
+  }
+}
+
+class _FileTile extends StatelessWidget {
+  const _FileTile({required this.name, required this.kind, required this.meta, required this.onTap});
+
+  final String name;
+  final DocKind? kind; // null이면 폴더
+  final String meta;
+  final VoidCallback onTap;
+
+  static const _colors = {
+    DocKind.pdf: Color(0xFFC4321F),
+    DocKind.dwg: Color(0xFF1F5FD1),
+    DocKind.excel: Color(0xFF1E7A4C),
+    DocKind.hwp: Color(0xFF0E7C86),
+    DocKind.ppt: Color(0xFFC45A12),
+    DocKind.image: Color(0xFF6B4FBB),
+    DocKind.other: Color(0xFF5B6875),
+  };
+
+  @override
+  Widget build(BuildContext context) {
+    final k = kind;
+    return Material(
+      color: Colors.white,
+      shape: RoundedRectangleBorder(
+        borderRadius: BorderRadius.circular(14),
+        side: const BorderSide(color: Color(0xFFE3E7EC)),
+      ),
+      clipBehavior: Clip.antiAlias,
+      child: ListTile(
+        onTap: onTap,
+        leading: Container(
+          width: 48,
+          height: 48,
+          alignment: Alignment.center,
+          decoration: BoxDecoration(
+            color: k == null ? const Color(0xFFEDF0F3) : _colors[k],
+            borderRadius: BorderRadius.circular(10),
+          ),
+          child: k == null
+              ? const Icon(Icons.folder, color: Color(0xFFE0A100))
+              : Text(kindLabel(k), style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700)),
+        ),
+        title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w500)),
+        subtitle: Text(meta, maxLines: 1, overflow: TextOverflow.ellipsis),
+        trailing: const Icon(Icons.chevron_right),
+      ),
+    );
+  }
+}
