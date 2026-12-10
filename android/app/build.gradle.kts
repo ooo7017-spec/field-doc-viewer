@@ -29,11 +29,26 @@ android {
         versionName = flutter.versionName
     }
 
+    // 고정 서명 키: GitHub Actions가 비밀값(ANDROID_KEYSTORE_BASE64)으로 upload.jks를 만들어 둔다.
+    // 키가 있으면 매번 같은 서명이라 새 버전을 지우지 않고 덮어 설치할 수 있다.
+    val uploadKeystore = file("upload.jks")
+    val keystorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+    val hasUploadKey = uploadKeystore.exists() && !keystorePassword.isNullOrEmpty()
+
+    signingConfigs {
+        if (hasUploadKey) {
+            create("upload") {
+                storeFile = uploadKeystore
+                storePassword = keystorePassword
+                keyAlias = "upload"
+                keyPassword = keystorePassword
+            }
+        }
+    }
+
     buildTypes {
         release {
-            // TODO: Add your own signing config for the release build.
-            // Signing with the debug keys for now, so `flutter run --release` works.
-            signingConfig = signingConfigs.getByName("debug")
+            signingConfig = if (hasUploadKey) signingConfigs.getByName("upload") else signingConfigs.getByName("debug")
         }
     }
 }

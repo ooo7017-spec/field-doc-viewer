@@ -18,6 +18,17 @@
 2. 압축을 풀어 나온 `app-release.apk`를 갤럭시탭으로 옮겨 실행
 3. "출처를 알 수 없는 앱 설치 허용"을 묻는 창이 나오면 허용
 
+## 고정 서명 키 (한 번만)
+
+GitHub 저장소 → Settings → Secrets and variables → Actions → **New repository secret**에서 아래 2개를 만듭니다. 값은 따로 전달된 파일에 있습니다.
+
+| Name | Secret |
+| --- | --- |
+| `ANDROID_KEYSTORE_BASE64` | 긴 문자열 전체 |
+| `ANDROID_KEYSTORE_PASSWORD` | 비밀번호 |
+
+설정 후 만든 APK부터는 같은 서명이라 앱을 지우지 않고 덮어 설치할 수 있습니다. 키 파일은 따로 안전하게 보관하세요(잃어버리면 다음 버전 설치 때 한 번 지웠다 다시 깔아야 합니다).
+
 ## 시놀로지 NAS 준비 (한 번만)
 
 1. DSM → 패키지 센터 → **WebDAV Server** 설치

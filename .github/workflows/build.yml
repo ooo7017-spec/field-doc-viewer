@@ -33,7 +33,20 @@ jobs:
       - name: 테스트
         run: flutter test
 
+      - name: 서명 키 준비
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/upload.jks
+            echo "고정 서명 키 사용"
+          else
+            echo "::warning::고정 서명 키가 설정되지 않아 임시 키로 서명합니다 (README 참고)"
+          fi
+
       - name: APK 만들기
+        env:
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
         run: flutter build apk --release
 
       - name: APK 올리기

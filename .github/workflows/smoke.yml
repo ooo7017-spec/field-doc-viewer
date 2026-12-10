@@ -45,7 +45,7 @@ jobs:
           disable-animations: true
           script: |
             adb install -r build/app/outputs/flutter-apk/app-release.apk
-            adb logcat -c
+            adb logcat -c || true
             adb shell am start -W -n com.fielddocviewer.field_doc_viewer/.MainActivity
             sleep 25
             adb shell pidof com.fielddocviewer.field_doc_viewer && echo "APP_ALIVE" || echo "APP_DEAD"
