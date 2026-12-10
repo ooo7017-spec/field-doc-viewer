@@ -8,11 +8,12 @@ import 'package:path_provider/path_provider.dart';
 import '../models/file_item.dart';
 import '../services/app_state.dart';
 import '../services/nas_service.dart';
+import 'text_viewer_screen.dart';
 import 'viewer_screen.dart';
 
 /// 파일을 여는 공통 흐름 (NAS 파일, 기기 파일, 최근 파일).
 class OpenHelper {
-  static const _viewable = {DocKind.pdf, DocKind.image};
+  static const _viewable = {DocKind.pdf, DocKind.image, DocKind.text};
 
   /// 두 번 눌러 같은 파일을 동시에 받다가 깨지는 일을 막는다.
   static bool _busy = false;
@@ -73,7 +74,7 @@ class OpenHelper {
   static Future<void> pickFromDevice(BuildContext context) async {
     final picked = await FilePicker.pickFiles(
       type: FileType.custom,
-      allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png', 'webp'],
+      allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'txt'],
     );
     if (picked.isEmpty || !context.mounted) return;
     final f = picked.first;
@@ -102,7 +103,9 @@ class OpenHelper {
     await AppState.instance.store.addRecent(d);
     if (!context.mounted) return;
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => ViewerScreen(document: d, notice: notice),
+      builder: (_) => d.kind == DocKind.text
+          ? TextViewerScreen(document: d)
+          : ViewerScreen(document: d, notice: notice),
     ));
   }
 

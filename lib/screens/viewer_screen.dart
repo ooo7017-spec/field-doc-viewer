@@ -7,6 +7,7 @@ import 'package:pdfrx/pdfrx.dart';
 import '../models/annotation.dart';
 import '../models/file_item.dart';
 import '../services/memo_store.dart';
+import '../widgets/color_palette.dart';
 import '../widgets/memo_layer.dart';
 import '../widgets/memo_painter.dart';
 import '../widgets/pin_widgets.dart';
@@ -30,9 +31,6 @@ class ViewerScreen extends StatefulWidget {
 class _ViewerScreenState extends State<ViewerScreen> {
   DocumentMemo _memo = DocumentMemo();
   final PdfViewerController _pdfController = PdfViewerController();
-
-  /// 보기 모드에서 각 페이지가 놓인 자리 (메모 목록에서 위치로 이동할 때 사용)
-  final Map<int, Rect> _pageRects = {};
 
   PdfDocument? _pdf;
   Size? _imageSize;
@@ -173,7 +171,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
     if (tool == MemoTool.pin) {
       final text = await askMemoText(context, title: '위치 메모 ${_memo.allPins.length + 1}');
       if (text == null || text.trim().isEmpty) return;
-      final pinColor = _color == penColors.last || _color == penColors[6] ? penColors.first : _color;
+      // 흰색·아주 밝은 색 핀은 도면에서 안 보이므로 빨강으로
+      final pinColor = _color.computeLuminance() > 0.7 ? penColors.first : _color;
       final pin = _memo.addPin(pageIndex, pos, text.trim(), pinColor);
       _changed();
       _flash(pin.number);
@@ -224,15 +223,18 @@ class _ViewerScreenState extends State<ViewerScreen> {
       _zoom.value = Matrix4.identity();
     } else {
       setState(() => _page = pageNumber);
-      final rect = _pageRects[r.pageIndex];
-      if (rect != null && _pdfController.isReady) {
-        // 핀 주변이 화면에 크게 보이도록 확대
+      if (_pdfController.isReady) {
+        // 뷰어가 실제로 배치한 페이지 자리(문서 좌표)를 기준으로 핀 주변을 크게 보여준다
+        final rect = _pdfController.layout.pageLayouts[r.pageIndex];
+        final view = _pdfController.viewSize;
         final w = rect.width * 0.35;
-        final h = w * 0.75;
+        final h = w * view.height / view.width; // 화면 비율에 맞춰 핀이 정가운데 오도록
         final c = Offset(rect.left + r.pin.position.dx * rect.width, rect.top + r.pin.position.dy * rect.height);
-        await _pdfController.goToArea(rect: Rect.fromCenter(center: c, width: w, height: h), duration: const Duration(milliseconds: 400));
-      } else if (_pdfController.isReady) {
-        await _pdfController.goToPage(pageNumber: pageNumber);
+        await _pdfController.goToArea(
+          rect: Rect.fromCenter(center: c, width: w, height: h),
+          anchor: PdfPageAnchor.all,
+          duration: const Duration(milliseconds: 400),
+        );
       }
     }
     _flash(r.pin.number);
@@ -365,7 +367,6 @@ class _ViewerScreenState extends State<ViewerScreen> {
         },
         pageOverlaysBuilder: (context, pageRect, page) {
           final index = page.pageNumber - 1;
-          _pageRects[index] = pageRect;
           final pm = _memo.pageIfAny(index);
           if (pm == null || pm.isEmpty) return const [];
           return [
@@ -501,9 +502,21 @@ class _ViewerScreenState extends State<ViewerScreen> {
                   ),
               ]),
               if (_tool != MemoTool.eraser)
-                Wrap(spacing: 0, children: [
+                Wrap(spacing: 0, crossAxisAlignment: WrapCrossAlignment.center, children: [
                   for (final c in colors)
                     _ColorDot(color: c, selected: _color == c, onTap: () => setState(() => _color = c)),
+                  // 색상표에서 고른 색은 여기 추가로 보인다
+                  if (!colors.contains(_color))
+                    _ColorDot(color: _color, selected: true, onTap: () {}),
+                  IconButton(
+                    tooltip: '색상표에서 더 고르기',
+                    icon: const Icon(Icons.palette_outlined),
+                    onPressed: () async {
+                      final c = await showColorPalette(context,
+                          current: _color, highlighter: _tool == MemoTool.highlighter);
+                      if (c != null) setState(() => _color = c);
+                    },
+                  ),
                 ]),
               Row(mainAxisSize: MainAxisSize.min, children: [
                 IconButton(

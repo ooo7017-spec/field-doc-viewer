@@ -283,7 +283,7 @@ class _DeviceTabState extends State<_DeviceTab> {
             if (mounted) setState(() {});
           },
           icon: const Icon(Icons.folder_open),
-          label: const Text('기기에서 파일 열기 (PDF · 사진)'),
+          label: const Text('기기에서 파일 열기 (PDF · 사진 · TXT)'),
         ),
         const SizedBox(height: 24),
         const Text('최근 연 파일', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
@@ -325,6 +325,7 @@ class _FileTile extends StatelessWidget {
     DocKind.hwp: Color(0xFF0E7C86),
     DocKind.ppt: Color(0xFFC45A12),
     DocKind.image: Color(0xFF6B4FBB),
+    DocKind.text: Color(0xFF495057),
     DocKind.other: Color(0xFF5B6875),
   };
 

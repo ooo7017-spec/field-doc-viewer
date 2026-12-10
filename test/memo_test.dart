@@ -3,7 +3,9 @@ import 'dart:io';
 
 import 'package:field_doc_viewer/models/annotation.dart';
 import 'package:field_doc_viewer/models/file_item.dart';
+import 'package:field_doc_viewer/screens/text_viewer_screen.dart';
 import 'package:field_doc_viewer/services/copy_exporter.dart';
+import 'package:cp949_codec/cp949_codec.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:syncfusion_flutter_pdf/pdf.dart';
@@ -70,6 +72,13 @@ void main() {
     expect(kindOf('평가표.xlsx'), DocKind.excel);
     expect(kindOf('사진.JPG'), DocKind.image);
     expect(kindOf('계산서.pdf'), DocKind.pdf);
+    expect(kindOf('메모.TXT'), DocKind.text);
+  });
+
+  test('TXT: UTF-8과 한글 윈도우(CP949) 모두 읽기', () {
+    expect(decodeText(utf8.encode('유효폭 900')), '유효폭 900');
+    expect(decodeText([0xEF, 0xBB, 0xBF, ...utf8.encode('경사로')]), '경사로');
+    expect(decodeText(cp949.encode('출입문 유효폭')), '출입문 유효폭');
   });
 
   test('PDF 사본에 메모가 합쳐지고 원본은 그대로', () async {
