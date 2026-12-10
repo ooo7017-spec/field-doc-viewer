@@ -10,6 +10,10 @@ jobs:
   smoke:
     runs-on: ubuntu-latest
     timeout-minutes: 40
+    strategy:
+      fail-fast: false
+      matrix:
+        api: [26, 30, 34]
     steps:
       - name: 디스크 공간 확보
         run: |
@@ -35,9 +39,9 @@ jobs:
       - name: 에뮬레이터에서 실행
         uses: reactivecircus/android-emulator-runner@v2
         with:
-          api-level: 34
+          api-level: ${{ matrix.api }}
           arch: x86_64
-          target: google_apis
+          target: ${{ matrix.api == 26 && 'default' || 'google_apis' }}
           disable-animations: true
           script: |
             adb install -r build/app/outputs/flutter-apk/app-release.apk
@@ -47,11 +51,13 @@ jobs:
             adb shell pidof com.fielddocviewer.field_doc_viewer && echo "APP_ALIVE" || echo "APP_DEAD"
             adb exec-out screencap -p > screen.png
             adb logcat -d > logcat.txt
-            grep -E "FATAL|AndroidRuntime|flutter|E/|Exception" logcat.txt | grep -iE "fielddoc|flutter|FATAL|AndroidRuntime|pdfrx|Exception" | head -200 || true
+            adb shell uiautomator dump /sdcard/ui.xml && adb shell cat /sdcard/ui.xml | grep -o 'text="[^"]*"' | head -40 || true
+            PID=$(adb shell pidof com.fielddocviewer.field_doc_viewer); adb logcat -d --pid=$PID | tail -80 || true
+            grep -B2 -A25 "FATAL EXCEPTION" logcat.txt | grep -A25 "fielddoc" | head -60 || true
       - uses: actions/upload-artifact@v4
         if: always()
         with:
-          name: smoke-result
+          name: smoke-result-${{ matrix.api }}
           path: |
             screen.png
             logcat.txt
