@@ -156,9 +156,27 @@ class _NasBrowserState extends State<_NasBrowser> {
     return out;
   }
 
+  String get _parent {
+    final segs = _dir.split('/').where((s) => s.isNotEmpty).toList();
+    if (segs.isEmpty) return '/';
+    segs.removeLast();
+    return segs.isEmpty ? '/' : '/${segs.join('/')}/';
+  }
+
   @override
   Widget build(BuildContext context) {
     final crumbs = _crumbs;
+    // 뒤로 버튼: 폴더 안이면 한 칸 위 폴더로, 맨 위에서만 앱 나가기
+    return PopScope(
+      canPop: _dir == '/',
+      onPopInvokedWithResult: (didPop, _) {
+        if (!didPop) _load(_parent);
+      },
+      child: _content(crumbs),
+    );
+  }
+
+  Widget _content(List<(String, String)> crumbs) {
     return Column(
       crossAxisAlignment: CrossAxisAlignment.stretch,
       children: [

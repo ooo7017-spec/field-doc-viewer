@@ -1,0 +1,195 @@
+import 'dart:convert';
+import 'dart:io';
+import 'dart:typed_data';
+
+import 'package:dio/dio.dart';
+import 'package:xml/xml.dart';
+
+/// WebDAV 항목 하나.
+class DavEntry {
+  DavEntry({required this.path, required this.name, required this.isDir, this.size, this.modified});
+
+  /// NAS 안의 경로 (디코딩된 사람이 읽는 형태, 폴더는 '/'로 끝남)
+  final String path;
+  final String name;
+  final bool isDir;
+  final int? size;
+  final DateTime? modified;
+}
+
+/// 시놀로지 WebDAV 전용 작은 클라이언트.
+///
+/// 폴더·파일 이름에 한글, 공백, #, %, +, & 같은 글자가 있어도
+/// 경로를 조각마다 정확히 인코딩해서 보낸다.
+class WebDavClient {
+  WebDavClient({required String baseUrl, required String user, required String password})
+      : _base = Uri.parse(baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl),
+        _dio = Dio(BaseOptions(
+          connectTimeout: const Duration(seconds: 15),
+          sendTimeout: const Duration(minutes: 5),
+          receiveTimeout: const Duration(minutes: 2),
+          headers: {
+            'Authorization': 'Basic ${base64Encode(utf8.encode('$user:$password'))}',
+          },
+          // 상태코드는 직접 확인
+          validateStatus: (_) => true,
+        ));
+
+  final Uri _base;
+  final Dio _dio;
+
+  /// 사람이 읽는 경로('/프로젝트/A동 #1/도면.pdf')를 요청 주소로 바꾼다.
+  Uri uriFor(String path) {
+    final segments = path.split('/').where((s) => s.isNotEmpty).toList();
+    final encoded = segments.map(Uri.encodeComponent).join('/');
+    final trailing = path.endsWith('/') && segments.isNotEmpty ? '/' : '';
+    final basePath = _base.path;
+    return Uri.parse('${_base.scheme}://${_base.authority}$basePath/$encoded$trailing');
+  }
+
+  /// 서버가 돌려준 href를 사람이 읽는 경로로 바꾼다.
+  String _hrefToPath(String href) {
+    var p = href;
+    // 절대 주소로 올 수도 있음
+    if (p.startsWith('http://') || p.startsWith('https://')) p = Uri.parse(p).path;
+    final basePath = _base.path;
+    if (basePath.isNotEmpty && p.startsWith(basePath)) p = p.substring(basePath.length);
+    final segs = p.split('/').where((s) => s.isNotEmpty).map((s) {
+      try {
+        return Uri.decodeComponent(s);
+      } catch (_) {
+        return s;
+      }
+    }).toList();
+    return '/${segs.join('/')}${p.endsWith('/') && segs.isNotEmpty ? '/' : ''}';
+  }
+
+  static String _norm(String path) {
+    final segs = path.split('/').where((s) => s.isNotEmpty);
+    return '/${segs.join('/')}';
+  }
+
+  void _check(Response r, String what) {
+    final code = r.statusCode ?? 0;
+    if (code >= 200 && code < 300) return;
+    throw DavHttpException(code, what);
+  }
+
+  /// 폴더 내용 (자기 자신은 빼고).
+  Future<List<DavEntry>> list(String dir) async {
+    final r = await _dio.requestUri<String>(
+      uriFor(dir.endsWith('/') ? dir : '$dir/'),
+      data: '<?xml version="1.0" encoding="utf-8"?>'
+          '<d:propfind xmlns:d="DAV:"><d:prop>'
+          '<d:resourcetype/><d:getcontentlength/><d:getlastmodified/>'
+          '</d:prop></d:propfind>',
+      options: Options(
+        method: 'PROPFIND',
+        headers: {'Depth': '1', 'Content-Type': 'application/xml; charset=utf-8'},
+        responseType: ResponseType.plain,
+      ),
+    );
+    _check(r, dir);
+    return parseListing(r.data ?? '', dir);
+  }
+
+  /// PROPFIND 응답을 목록으로 바꾼다.
+  List<DavEntry> parseListing(String xml, String dir) {
+    final doc = XmlDocument.parse(xml);
+    final self = _norm(dir);
+    final out = <DavEntry>[];
+    for (final resp in doc.findAllElements('response', namespaceUri: '*')) {
+      final href = resp.findElements('href', namespaceUri: '*').firstOrNull?.innerText ?? '';
+      final path = _hrefToPath(href);
+      if (_norm(path) == self) continue; // 자기 자신
+      XmlElement? prop;
+      for (final ps in resp.findElements('propstat', namespaceUri: '*')) {
+        final status = ps.findElements('status', namespaceUri: '*').firstOrNull?.innerText ?? '';
+        if (status.contains(' 200')) prop = ps.findElements('prop', namespaceUri: '*').firstOrNull;
+      }
+      final isDir = prop?.findAllElements('collection', namespaceUri: '*').isNotEmpty ?? path.endsWith('/');
+      final sizeText = prop?.findElements('getcontentlength', namespaceUri: '*').firstOrNull?.innerText;
+      final modText = prop?.findElements('getlastmodified', namespaceUri: '*').firstOrNull?.innerText;
+      DateTime? modified;
+      if (modText != null && modText.isNotEmpty) {
+        try {
+          modified = HttpDate.parse(modText);
+        } catch (_) {}
+      }
+      final segs = path.split('/').where((s) => s.isNotEmpty).toList();
+      if (segs.isEmpty) continue;
+      out.add(DavEntry(
+        path: isDir ? '${_norm(path)}/' : _norm(path),
+        name: segs.last,
+        isDir: isDir,
+        size: int.tryParse(sizeText ?? ''),
+        modified: modified,
+      ));
+    }
+    return out;
+  }
+
+  /// 파일을 내려받아 [savePath]에 저장. 끝까지 받은 경우에만 파일을 바꾼다.
+  Future<void> download(String path, String savePath, {void Function(int, int)? onProgress}) async {
+    final part = '$savePath.part';
+    final r = await _dio.downloadUri(
+      uriFor(path),
+      part,
+      onReceiveProgress: onProgress,
+      deleteOnError: true,
+    );
+    if ((r.statusCode ?? 0) >= 300) {
+      try {
+        await File(part).delete();
+      } catch (_) {}
+      throw DavHttpException(r.statusCode ?? 0, path);
+    }
+    final expected = int.tryParse(r.headers.value('content-length') ?? '');
+    final got = await File(part).length();
+    if (expected != null && expected != got) {
+      await File(part).delete();
+      throw DavIncompleteException();
+    }
+    await File(part).rename(savePath);
+  }
+
+  Future<void> put(String path, Uint8List bytes) async {
+    final r = await _dio.putUri(
+      uriFor(path),
+      data: Stream.fromIterable([bytes]),
+      options: Options(headers: {
+        Headers.contentLengthHeader: bytes.length,
+        Headers.contentTypeHeader: 'application/octet-stream',
+      }),
+    );
+    _check(r, path);
+  }
+
+  /// 폴더를 (없으면) 만든다. 중간 폴더도 차례로 만든다.
+  Future<void> mkdirs(String dir) async {
+    final segs = dir.split('/').where((s) => s.isNotEmpty).toList();
+    var acc = '';
+    for (final s in segs) {
+      acc = '$acc/$s';
+      final r = await _dio.requestUri(uriFor('$acc/'), options: Options(method: 'MKCOL'));
+      final code = r.statusCode ?? 0;
+      // 201 생성됨, 405 이미 있음
+      if (code != 201 && code != 405 && (code < 200 || code >= 300)) {
+        throw DavHttpException(code, acc);
+      }
+    }
+  }
+}
+
+class DavHttpException implements Exception {
+  DavHttpException(this.status, this.path);
+  final int status;
+  final String path;
+  @override
+  String toString() => 'HTTP $status ($path)';
+}
+
+class DavIncompleteException implements Exception {
+  @override
+  String toString() => 'download incomplete';
+}

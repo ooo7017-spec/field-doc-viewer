@@ -13,7 +13,7 @@ class MemoLayer extends StatefulWidget {
     required this.tool,
     required this.color,
     required this.onChanged,
-    required this.onRequestText,
+    required this.onPlace,
   });
 
   final DocumentMemo memo;
@@ -22,8 +22,8 @@ class MemoLayer extends StatefulWidget {
   final Color color;
   final VoidCallback onChanged;
 
-  /// 글자 도구로 눌렀을 때 입력할 글을 물어본다.
-  final Future<String?> Function() onRequestText;
+  /// 글자·핀 도구로 페이지를 눌렀을 때 (위치는 비율 좌표)
+  final Future<void> Function(MemoTool tool, Offset position) onPlace;
 
   @override
   State<MemoLayer> createState() => _MemoLayerState();
@@ -59,6 +59,7 @@ class _MemoLayerState extends State<MemoLayer> {
       case MemoTool.eraser:
         if (widget.memo.eraseAt(widget.pageIndex, pt)) widget.onChanged();
       case MemoTool.text:
+      case MemoTool.pin:
         break;
     }
   }
@@ -81,16 +82,8 @@ class _MemoLayerState extends State<MemoLayer> {
       widget.memo.addStroke(widget.pageIndex, _active!);
       setState(() => _active = null);
       widget.onChanged();
-    } else if (widget.tool == MemoTool.text) {
-      final pos = _norm(e.localPosition, size);
-      final text = await widget.onRequestText();
-      if (text != null && text.trim().isNotEmpty) {
-        widget.memo.addNote(
-          widget.pageIndex,
-          TextNote(position: pos, text: text.trim(), color: widget.color),
-        );
-        widget.onChanged();
-      }
+    } else if (widget.tool == MemoTool.text || widget.tool == MemoTool.pin) {
+      await widget.onPlace(widget.tool, _norm(e.localPosition, size));
     }
   }
 

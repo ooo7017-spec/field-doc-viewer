@@ -14,9 +14,27 @@ import 'viewer_screen.dart';
 class OpenHelper {
   static const _viewable = {DocKind.pdf, DocKind.image};
 
+  /// 두 번 눌러 같은 파일을 동시에 받다가 깨지는 일을 막는다.
+  static bool _busy = false;
+
   /// NAS 목록에서 파일을 눌렀을 때.
   /// PDF·사진은 바로 열고, 도면·한글·엑셀·PPT는 같은 폴더의 같은 이름 PDF(출력본)를 찾아 연다.
   static Future<void> openNas(
+    BuildContext context,
+    NasService nas,
+    RemoteEntry entry,
+    List<RemoteEntry> siblings,
+  ) async {
+    if (_busy) return;
+    _busy = true;
+    try {
+      await _openNas(context, nas, entry, siblings);
+    } finally {
+      _busy = false;
+    }
+  }
+
+  static Future<void> _openNas(
     BuildContext context,
     NasService nas,
     RemoteEntry entry,

@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 
 import 'package:field_doc_viewer/models/annotation.dart';
@@ -42,6 +43,27 @@ void main() {
     });
   });
 
+  test('핀 메모: 번호, 수정 되돌리기, 저장 후 다시 불러오기', () {
+    final m = DocumentMemo();
+    final a = m.addPin(0, const Offset(0.3, 0.4), '경사로 확인', const Color(0xFFD63B1F));
+    final b = m.addPin(2, const Offset(0.5, 0.5), '유효폭 900', const Color(0xFF1F5FD1));
+    expect([a.number, b.number], [1, 2]);
+    m.editPin(a, '경사로 1/12 초과');
+    expect(a.text, '경사로 1/12 초과');
+    m.undo();
+    expect(a.text, '경사로 확인');
+    m.removePin(0, a);
+    expect(m.allPins.map((r) => r.pin.number), [2]);
+    m.addStroke(1, _line(const Offset(0.1, 0.1), const Offset(0.2, 0.2)));
+
+    final restored = DocumentMemo.fromJson(jsonDecode(jsonEncode(m.toJson())) as Map<String, dynamic>);
+    expect(restored.allPins.single.pin.text, '유효폭 900');
+    expect(restored.allPins.single.pageIndex, 2);
+    expect(restored.page(1).strokes.single.points.length, 2);
+    // 새 핀 번호는 이어진다
+    expect(restored.addPin(0, Offset.zero, 'x', const Color(0xFF000000)).number, 3);
+  });
+
   test('파일 종류 분류', () {
     expect(kindOf('A-101 평면도.DWG'), DocKind.dwg);
     expect(kindOf('신청서.hwpx'), DocKind.hwp);
@@ -62,7 +84,8 @@ void main() {
 
     final memo = DocumentMemo()
       ..addStroke(1, _line(const Offset(0.1, 0.1), const Offset(0.9, 0.9)))
-      ..addNote(1, TextNote(position: const Offset(0.1, 0.5), text: '경사로 기울기 확인', color: const Color(0xFFD63B1F)));
+      ..addNote(1, TextNote(position: const Offset(0.1, 0.5), text: '경사로 기울기 확인', color: const Color(0xFFD63B1F)))
+      ..addPin(1, const Offset(0.6, 0.3), '유효폭 900 확인', const Color(0xFF1F5FD1));
     final out = await CopyExporter.pdfWithMemo(src.path, memo);
 
     expect(await src.readAsBytes(), before, reason: '원본 파일은 바뀌면 안 된다');
@@ -70,6 +93,7 @@ void main() {
     expect(copy.pages.count, 2);
     final text = PdfTextExtractor(copy).extractText(startPageIndex: 1, endPageIndex: 1);
     expect(text, contains('경사로'));
+    expect(copy.pages[1].annotations.count, 1, reason: '핀은 스티커 메모 주석으로도 들어간다');
     copy.dispose();
     await dir.delete(recursive: true);
   });

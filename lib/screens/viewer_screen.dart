@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:material_ui/material_ui.dart';
@@ -5,14 +6,17 @@ import 'package:pdfrx/pdfrx.dart';
 
 import '../models/annotation.dart';
 import '../models/file_item.dart';
+import '../services/memo_store.dart';
 import '../widgets/memo_layer.dart';
 import '../widgets/memo_painter.dart';
+import '../widgets/pin_widgets.dart';
 import '../widgets/save_copy_sheet.dart';
 
 /// 문서 보기 + 메모 화면.
 ///
-/// - 보기 모드: 페이지를 넘기고 확대해서 본다. 메모가 있으면 위에 겹쳐 보인다.
+/// - 보기 모드: 페이지를 넘기고 확대해서 본다. 메모와 핀이 위에 겹쳐 보이고, 핀을 누르면 포스트잇이 열린다.
 /// - 메모 모드: 한 페이지씩, 손가락 하나로 그리고 두 손가락으로 확대한다.
+/// - 메모는 기기에 자동 보관되어 같은 문서를 다시 열면 이어진다.
 class ViewerScreen extends StatefulWidget {
   const ViewerScreen({super.key, required this.document, this.notice});
 
@@ -24,22 +28,43 @@ class ViewerScreen extends StatefulWidget {
 }
 
 class _ViewerScreenState extends State<ViewerScreen> {
-  final DocumentMemo _memo = DocumentMemo();
+  DocumentMemo _memo = DocumentMemo();
   final PdfViewerController _pdfController = PdfViewerController();
+
+  /// 보기 모드에서 각 페이지가 놓인 자리 (메모 목록에서 위치로 이동할 때 사용)
+  final Map<int, Rect> _pageRects = {};
 
   PdfDocument? _pdf;
   Size? _imageSize;
   String? _loadError;
 
   bool _memoMode = false;
-  bool _dirty = false;
+  bool _unsavedCopy = false; // 사본으로 아직 저장 안 한 변경이 있는지
   int _page = 1; // 1부터
   MemoTool _tool = MemoTool.pen;
   Color _color = penColors.first;
   int _repaint = 0;
+  int? _focusedPin;
+  Timer? _focusTimer;
+  Timer? _saveTimer;
+  final TransformationController _zoom = TransformationController();
 
-  static const penColors = [Color(0xFFD63B1F), Color(0xFF1F5FD1), Color(0xFF16202B)];
-  static const highlightColors = [Color(0xFFFFD400), Color(0xFF3FD17A), Color(0xFFFF7EB6)];
+  static const penColors = [
+    Color(0xFFD63B1F), // 빨강
+    Color(0xFFF08C00), // 주황
+    Color(0xFF2B8A3E), // 초록
+    Color(0xFF1F5FD1), // 파랑
+    Color(0xFF7048E8), // 보라
+    Color(0xFFD6336C), // 분홍
+    Color(0xFF16202B), // 검정
+    Color(0xFF868E96), // 회색
+  ];
+  static const highlightColors = [
+    Color(0xFFFFD400), // 노랑
+    Color(0xFF3FD17A), // 연두
+    Color(0xFFFF7EB6), // 분홍
+    Color(0xFF4DABF7), // 하늘
+  ];
 
   bool get _isPdf => widget.document.kind == DocKind.pdf;
   int get _pageCount => _isPdf ? (_pdf?.pages.length ?? 1) : 1;
@@ -48,17 +73,14 @@ class _ViewerScreenState extends State<ViewerScreen> {
   void initState() {
     super.initState();
     _load();
-    if (widget.notice != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(widget.notice!)));
-      });
-    }
   }
 
   Future<void> _load() async {
+    final memo = await MemoStore.load(widget.document);
+    if (mounted) setState(() => _memo = memo);
     try {
       if (_isPdf) {
-        final doc = await PdfDocument.openFile(widget.document.localPath);
+        final doc = await _openPdfWithRetry(widget.document.localPath);
         if (!mounted) {
           doc.dispose();
           return;
@@ -72,24 +94,59 @@ class _ViewerScreenState extends State<ViewerScreen> {
         img.dispose();
       }
     } catch (e) {
-      if (mounted) setState(() => _loadError = '파일을 열 수 없어요.\n$e');
+      if (mounted) setState(() => _loadError = _describeOpenError(e));
     }
+    if (!mounted) return;
+    final messages = [
+      ?widget.notice,
+      if (!_memo.isEmpty) '이전에 남긴 메모를 불러왔어요 (위치 메모 ${_memo.allPins.length}개).',
+    ];
+    if (messages.isNotEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(messages.join('\n'))));
+    }
+  }
+
+  /// PDF 열기. 기기가 바쁠 때 가끔 실패하는 경우가 있어 한 번 더 시도한다.
+  Future<PdfDocument> _openPdfWithRetry(String path) async {
+    try {
+      return await PdfDocument.openFile(path);
+    } catch (_) {
+      await Future<void>.delayed(const Duration(milliseconds: 400));
+      return PdfDocument.openFile(path);
+    }
+  }
+
+  String _describeOpenError(Object e) {
+    final s = '$e';
+    if (s.contains('assword')) return '암호가 걸린 PDF는 아직 열 수 없어요.';
+    if (s.contains('format') || s.contains('FPDF_ERR_FORMAT') || s.contains('corrupt')) {
+      return '파일이 손상되었거나 끝까지 받지 못했어요.\nNAS 목록에서 다시 열어 주세요.';
+    }
+    return '파일을 열 수 없어요.\n$s';
   }
 
   @override
   void dispose() {
+    _focusTimer?.cancel();
+    _saveTimer?.cancel();
+    MemoStore.save(widget.document, _memo);
     _pdf?.dispose();
+    _zoom.dispose();
     super.dispose();
   }
 
-  void _changed() => setState(() {
-        _dirty = true;
-        _repaint++;
-      });
+  /// 메모가 바뀔 때마다: 화면 갱신 + 잠시 뒤 기기에 자동 보관
+  void _changed() {
+    setState(() {
+      _unsavedCopy = true;
+      _repaint++;
+    });
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 800), () => MemoStore.save(widget.document, _memo));
+  }
 
   void _toggleMemo() {
     if (_memoMode && _isPdf) {
-      // 메모를 마치면 보던 페이지로 돌아간다
       final target = _page;
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (_pdfController.isReady) _pdfController.goToPage(pageNumber: target);
@@ -98,6 +155,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
     if (!_memoMode && _isPdf && _pdfController.isReady) {
       _page = _pdfController.pageNumber ?? _page;
     }
+    _zoom.value = Matrix4.identity();
     setState(() => _memoMode = !_memoMode);
   }
 
@@ -110,59 +168,114 @@ class _ViewerScreenState extends State<ViewerScreen> {
     });
   }
 
-  Future<String?> _askText() {
-    final c = TextEditingController();
-    return showDialog<String>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('글자 메모'),
-        content: TextField(
-          controller: c,
-          autofocus: true,
-          minLines: 2,
-          maxLines: 5,
-          decoration: const InputDecoration(hintText: '예: 경사로 기울기 1/12 확인 필요', border: OutlineInputBorder()),
-        ),
-        actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('취소')),
-          FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('넣기')),
-        ],
-      ),
-    );
+  Future<void> _place(MemoTool tool, Offset pos) async {
+    final pageIndex = _page - 1;
+    if (tool == MemoTool.pin) {
+      final text = await askMemoText(context, title: '위치 메모 ${_memo.allPins.length + 1}');
+      if (text == null || text.trim().isEmpty) return;
+      final pinColor = _color == penColors.last || _color == penColors[6] ? penColors.first : _color;
+      final pin = _memo.addPin(pageIndex, pos, text.trim(), pinColor);
+      _changed();
+      _flash(pin.number);
+    } else {
+      final text = await askMemoText(context, title: '글자 메모');
+      if (text == null || text.trim().isEmpty) return;
+      _memo.addNote(pageIndex, TextNote(position: pos, text: text.trim(), color: _color));
+      _changed();
+    }
+  }
+
+  void _flash(int number) {
+    _focusTimer?.cancel();
+    setState(() => _focusedPin = number);
+    _focusTimer = Timer(const Duration(milliseconds: 1800), () {
+      if (mounted) setState(() => _focusedPin = null);
+    });
+  }
+
+  Future<void> _openPin(PinNote pin, int pageIndex) async {
+    final action = await showPinNote(context, pin, pageIndex);
+    if (!mounted) return;
+    switch (action) {
+      case PinAction.edit:
+        final text = await askMemoText(context, title: '위치 메모 ${pin.number} 수정', initial: pin.text);
+        if (text != null && text.trim().isNotEmpty && text.trim() != pin.text) {
+          _memo.editPin(pin, text.trim());
+          _changed();
+        }
+      case PinAction.delete:
+        _memo.removePin(pageIndex, pin);
+        _changed();
+      case null:
+        break;
+    }
+  }
+
+  Future<void> _showList() async {
+    final r = await showMemoList(context, _memo);
+    if (r == null || !mounted) return;
+    await _goToPin(r);
+  }
+
+  Future<void> _goToPin(PinRef r) async {
+    final pageNumber = r.pageIndex + 1;
+    if (_memoMode || !_isPdf) {
+      setState(() => _page = pageNumber);
+      _zoom.value = Matrix4.identity();
+    } else {
+      setState(() => _page = pageNumber);
+      final rect = _pageRects[r.pageIndex];
+      if (rect != null && _pdfController.isReady) {
+        // 핀 주변이 화면에 크게 보이도록 확대
+        final w = rect.width * 0.35;
+        final h = w * 0.75;
+        final c = Offset(rect.left + r.pin.position.dx * rect.width, rect.top + r.pin.position.dy * rect.height);
+        await _pdfController.goToArea(rect: Rect.fromCenter(center: c, width: w, height: h), duration: const Duration(milliseconds: 400));
+      } else if (_pdfController.isReady) {
+        await _pdfController.goToPage(pageNumber: pageNumber);
+      }
+    }
+    _flash(r.pin.number);
   }
 
   Future<void> _save() async {
+    MemoStore.save(widget.document, _memo);
     final saved = await showSaveCopySheet(context, widget.document, _memo);
-    if (saved == true) setState(() => _dirty = false);
+    if (saved == true) setState(() => _unsavedCopy = false);
   }
 
   Future<bool> _confirmLeave() async {
-    if (!_dirty) return true;
+    if (!_unsavedCopy) return true;
     final r = await showDialog<String>(
       context: context,
       builder: (ctx) => AlertDialog(
-        title: const Text('저장하지 않은 메모가 있어요'),
-        content: const Text('사본으로 저장할까요? 나가면 메모가 사라져요.'),
+        title: const Text('메모를 사본으로 저장할까요?'),
+        content: const Text('메모는 이 기기에 남아 있어서 다시 열면 이어서 볼 수 있어요. NAS에 공유하려면 사본으로 저장하세요.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, 'leave'), child: const Text('저장 안 함')),
-          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('취소')),
+          TextButton(onPressed: () => Navigator.pop(ctx, 'leave'), child: const Text('나중에')),
           FilledButton(onPressed: () => Navigator.pop(ctx, 'save'), child: const Text('사본 저장')),
         ],
       ),
     );
     if (r == 'save') {
       await _save();
-      return !_dirty;
+      return !_unsavedCopy;
     }
     return r == 'leave';
   }
 
   @override
   Widget build(BuildContext context) {
+    final pinCount = _memo.allPins.length;
     return PopScope(
-      canPop: !_dirty,
+      canPop: !_unsavedCopy && !_memoMode,
       onPopInvokedWithResult: (didPop, _) async {
         if (didPop) return;
+        if (_memoMode) {
+          // 뒤로: 메모 모드부터 끝낸다
+          _toggleMemo();
+          return;
+        }
         if (await _confirmLeave() && context.mounted) Navigator.of(context).pop();
       },
       child: Scaffold(
@@ -181,18 +294,23 @@ class _ViewerScreenState extends State<ViewerScreen> {
             ],
           ),
           actions: [
+            IconButton(
+              tooltip: '메모 목록',
+              onPressed: _loadError == null ? _showList : null,
+              icon: Badge(
+                isLabelVisible: pinCount > 0,
+                label: Text('$pinCount'),
+                child: const Icon(Icons.sticky_note_2_outlined),
+              ),
+            ),
             if (!_memo.isEmpty)
-              Padding(
-                padding: const EdgeInsets.only(right: 8),
-                child: OutlinedButton.icon(
-                  style: OutlinedButton.styleFrom(foregroundColor: Colors.white, side: const BorderSide(color: Colors.white54)),
-                  onPressed: _save,
-                  icon: const Icon(Icons.save_alt),
-                  label: const Text('사본 저장'),
-                ),
+              IconButton(
+                tooltip: '사본 저장',
+                onPressed: _save,
+                icon: const Icon(Icons.save_alt),
               ),
             Padding(
-              padding: const EdgeInsets.only(right: 12),
+              padding: const EdgeInsets.only(right: 12, left: 4),
               child: FilledButton.icon(
                 style: FilledButton.styleFrom(
                   backgroundColor: _memoMode ? const Color(0xFFFFE066) : const Color(0xFF1F5FD1),
@@ -213,7 +331,12 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
   Widget _body() {
     if (_loadError != null) {
-      return Center(child: Text(_loadError!, style: const TextStyle(color: Colors.white), textAlign: TextAlign.center));
+      return Center(
+        child: Padding(
+          padding: const EdgeInsets.all(24),
+          child: Text(_loadError!, style: const TextStyle(color: Colors.white, height: 1.5), textAlign: TextAlign.center),
+        ),
+      );
     }
     if (_isPdf) {
       final doc = _pdf;
@@ -241,7 +364,9 @@ class _ViewerScreenState extends State<ViewerScreen> {
           if (n != null && n != _page) setState(() => _page = n);
         },
         pageOverlaysBuilder: (context, pageRect, page) {
-          final pm = _memo.pageIfAny(page.pageNumber - 1);
+          final index = page.pageNumber - 1;
+          _pageRects[index] = pageRect;
+          final pm = _memo.pageIfAny(index);
           if (pm == null || pm.isEmpty) return const [];
           return [
             SizedBox.expand(
@@ -252,6 +377,22 @@ class _ViewerScreenState extends State<ViewerScreen> {
                 ),
               ),
             ),
+            if (pm.pins.isNotEmpty)
+              SizedBox.expand(
+                child: PinLayer(
+                  key: ValueKey('pins-${page.pageNumber}-$_repaint-$_focusedPin'),
+                  pins: pm.pins,
+                  focusedNumber: _focusedPin,
+                  onTap: (pin) => _openPin(pin, index),
+                  wrap: (pin, marker) => PdfOverlayInteractionRegion(
+                    onTap: (_) {
+                      _openPin(pin, index);
+                      return true;
+                    },
+                    child: marker,
+                  ),
+                ),
+              ),
           ];
         },
       ),
@@ -275,11 +416,13 @@ class _ViewerScreenState extends State<ViewerScreen> {
   }
 
   Widget _pageFrame({required double aspect, required int pageIndex, required Widget page}) {
+    final pm = _memo.pageIfAny(pageIndex);
     return InteractiveViewer(
+      transformationController: _zoom,
       // 메모 모드에서는 손가락 하나로 그려야 하므로 한 손가락 이동을 막는다 (두 손가락 확대는 가능)
       panEnabled: !_memoMode,
       minScale: 1,
-      maxScale: 8,
+      maxScale: 10,
       child: Center(
         child: Padding(
           padding: const EdgeInsets.all(12),
@@ -300,14 +443,21 @@ class _ViewerScreenState extends State<ViewerScreen> {
                     tool: _tool,
                     color: _color,
                     onChanged: _changed,
-                    onRequestText: _askText,
+                    onPlace: _place,
                   )
                 else
                   IgnorePointer(
                     child: CustomPaint(
                       key: ValueKey('view-$pageIndex-$_repaint'),
-                      painter: MemoPainter(_memo.pageIfAny(pageIndex)),
+                      painter: MemoPainter(pm),
                     ),
+                  ),
+                if (pm != null && pm.pins.isNotEmpty)
+                  PinLayer(
+                    key: ValueKey('pinlayer-$pageIndex-$_repaint-$_focusedPin'),
+                    pins: pm.pins,
+                    focusedNumber: _focusedPin,
+                    onTap: (pin) => _openPin(pin, pageIndex),
                   ),
               ],
             ),
@@ -323,6 +473,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
       (MemoTool.pen, Icons.edit, '펜'),
       (MemoTool.highlighter, Icons.border_color, '형광펜'),
       (MemoTool.text, Icons.text_fields, '글자'),
+      (MemoTool.pin, Icons.push_pin_outlined, '핀'),
       (MemoTool.eraser, Icons.auto_fix_normal, '지우개'),
     ];
     return Material(
@@ -349,13 +500,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
                     ),
                   ),
               ]),
-              Row(mainAxisSize: MainAxisSize.min, children: [
-                for (final c in colors)
-                  Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 4),
-                    child: _ColorDot(color: c, selected: _color == c, onTap: () => setState(() => _color = c)),
-                  ),
-              ]),
+              if (_tool != MemoTool.eraser)
+                Wrap(spacing: 0, children: [
+                  for (final c in colors)
+                    _ColorDot(color: c, selected: _color == c, onTap: () => setState(() => _color = c)),
+                ]),
               Row(mainAxisSize: MainAxisSize.min, children: [
                 IconButton(
                   tooltip: '되돌리기',
@@ -372,14 +521,24 @@ class _ViewerScreenState extends State<ViewerScreen> {
                   IconButton(
                     tooltip: '이전 페이지',
                     iconSize: 28,
-                    onPressed: _page > 1 ? () => setState(() => _page--) : null,
+                    onPressed: _page > 1
+                        ? () => setState(() {
+                              _page--;
+                              _zoom.value = Matrix4.identity();
+                            })
+                        : null,
                     icon: const Icon(Icons.chevron_left),
                   ),
                   Text('$_page / $_pageCount', style: const TextStyle(fontWeight: FontWeight.w600)),
                   IconButton(
                     tooltip: '다음 페이지',
                     iconSize: 28,
-                    onPressed: _page < _pageCount ? () => setState(() => _page++) : null,
+                    onPressed: _page < _pageCount
+                        ? () => setState(() {
+                              _page++;
+                              _zoom.value = Matrix4.identity();
+                            })
+                        : null,
                     icon: const Icon(Icons.chevron_right),
                   ),
                 ],
@@ -418,7 +577,7 @@ class _ToolButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
         onTap: onTap,
         child: SizedBox(
-          width: 64,
+          width: 58,
           height: 56,
           child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
             Icon(icon, size: 22, color: selected ? blue : const Color(0xFF3D4A57)),
@@ -451,8 +610,8 @@ class _ColorDot extends StatelessWidget {
           height: 44,
           alignment: Alignment.center,
           child: Container(
-            width: 32,
-            height: 32,
+            width: selected ? 34 : 28,
+            height: selected ? 34 : 28,
             decoration: BoxDecoration(
               color: color,
               shape: BoxShape.circle,

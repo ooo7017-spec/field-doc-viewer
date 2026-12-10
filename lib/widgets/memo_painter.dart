@@ -21,7 +21,7 @@ class MemoPainter extends CustomPainter {
   bool shouldRepaint(covariant MemoPainter old) => true;
 }
 
-void paintMemo(Canvas canvas, Size size, PageMemo? memo, {Stroke? active}) {
+void paintMemo(Canvas canvas, Size size, PageMemo? memo, {Stroke? active, bool withPins = false}) {
   final strokes = [...?memo?.strokes, ?active];
   for (final s in strokes) {
     _paintStroke(canvas, size, s);
@@ -29,6 +29,34 @@ void paintMemo(Canvas canvas, Size size, PageMemo? memo, {Stroke? active}) {
   for (final n in memo?.notes ?? const <TextNote>[]) {
     paintNote(canvas, size, n);
   }
+  // 화면에서는 핀을 누를 수 있는 위젯으로 따로 그린다. 사진 사본에만 직접 그린다.
+  if (withPins) {
+    for (final p in memo?.pins ?? const <PinNote>[]) {
+      paintPin(canvas, size, p);
+    }
+  }
+}
+
+void paintPin(Canvas canvas, Size size, PinNote pin) {
+  final d = (size.width * 0.03).clamp(14.0, 120.0);
+  final c = Offset(pin.position.dx * size.width, pin.position.dy * size.height);
+  canvas.drawCircle(c, d / 2, Paint()..color = pin.color);
+  canvas.drawCircle(
+    c,
+    d / 2,
+    Paint()
+      ..color = const Color(0xFFFFFFFF)
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = d * 0.1,
+  );
+  final tp = TextPainter(
+    text: TextSpan(
+      text: '${pin.number}',
+      style: TextStyle(color: const Color(0xFFFFFFFF), fontSize: d * 0.55, fontWeight: FontWeight.w800),
+    ),
+    textDirection: TextDirection.ltr,
+  )..layout();
+  tp.paint(canvas, c - Offset(tp.width / 2, tp.height / 2));
 }
 
 void _paintStroke(Canvas canvas, Size size, Stroke s) {

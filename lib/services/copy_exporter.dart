@@ -36,7 +36,25 @@ class CopyExporter {
         for (final n in pm.notes) {
           _drawNote(g, size, n);
         }
+        for (final pin in pm.pins) {
+          _drawPinMarker(g, size, pin);
+        }
         g.restore();
+        // 핀 메모는 다른 PDF 프로그램에서도 눌러 볼 수 있는 "스티커 메모" 주석으로도 넣는다
+        for (final pin in pm.pins) {
+          final v = Offset(pin.position.dx * size.width, pin.position.dy * size.height);
+          final u = _visualToPage(v, page.rotation, size);
+          final box = size.width * 0.03;
+          page.annotations.add(PdfPopupAnnotation(
+            Rect.fromLTWH(u.dx + box * 0.6, u.dy - box * 1.6, box, box),
+            '[${pin.number}] ${pin.text}',
+            author: '현장 문서',
+            subject: '위치 메모 ${pin.number}',
+            color: _c(pin.color),
+            icon: PdfPopupIcon.comment,
+            modifiedDate: pin.createdAt,
+          ));
+        }
       }
       return Uint8List.fromList(await doc.save());
     } finally {
@@ -67,6 +85,35 @@ class CopyExporter {
       default:
         break;
     }
+  }
+
+  /// 화면 방향 좌표 → 회전 전 페이지 좌표 (주석 위치용)
+  static Offset _visualToPage(Offset v, PdfPageRotateAngle r, Size visual) {
+    switch (r) {
+      case PdfPageRotateAngle.rotateAngle90:
+        return Offset(v.dy, visual.width - v.dx);
+      case PdfPageRotateAngle.rotateAngle180:
+        return Offset(visual.width - v.dx, visual.height - v.dy);
+      case PdfPageRotateAngle.rotateAngle270:
+        return Offset(visual.height - v.dy, v.dx);
+      default:
+        return v;
+    }
+  }
+
+  static void _drawPinMarker(PdfGraphics g, Size size, PinNote pin) {
+    final d = (size.width * 0.03).clamp(10.0, 40.0);
+    final c = Offset(pin.position.dx * size.width, pin.position.dy * size.height);
+    final circle = Rect.fromCenter(center: c, width: d, height: d);
+    g.drawEllipse(circle, pen: PdfPen(PdfColor(255, 255, 255), width: d * 0.1), brush: PdfSolidBrush(_c(pin.color)));
+    final font = PdfTrueTypeFont(_fontBytes!, d * 0.55);
+    g.drawString(
+      '${pin.number}',
+      font,
+      brush: PdfSolidBrush(PdfColor(255, 255, 255)),
+      bounds: circle,
+      format: PdfStringFormat(alignment: PdfTextAlignment.center, lineAlignment: PdfVerticalAlignment.middle),
+    );
   }
 
   static PdfColor _c(Color c) => PdfColor(
@@ -130,7 +177,7 @@ class CopyExporter {
     final recorder = ui.PictureRecorder();
     final canvas = ui.Canvas(recorder);
     canvas.drawImage(img, Offset.zero, ui.Paint());
-    paintMemo(canvas, size, memo.pageIfAny(0));
+    paintMemo(canvas, size, memo.pageIfAny(0), withPins: true);
     final out = await recorder.endRecording().toImage(img.width, img.height);
     final png = await out.toByteData(format: ui.ImageByteFormat.png);
     return png!.buffer.asUint8List();
