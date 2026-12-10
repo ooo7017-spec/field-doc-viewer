@@ -33,7 +33,7 @@ class MemoStore {
 
   static Future<void> save(OpenedDocument d, DocumentMemo m) async {
     final f = await _file(d);
-    if (m.isEmpty) {
+    if (m.isBlank) {
       if (await f.exists()) await f.delete();
       return;
     }

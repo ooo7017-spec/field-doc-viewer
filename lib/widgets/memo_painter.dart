@@ -3,18 +3,23 @@ import 'dart:ui' show PointMode;
 import 'package:material_ui/material_ui.dart';
 
 import '../models/annotation.dart';
+import 'measure_draft.dart';
 
 /// 페이지 위에 메모(선, 형광펜, 글자)를 그린다.
 /// 화면 표시와 사진 사본 만들기에 같이 쓴다.
 class MemoPainter extends CustomPainter {
-  MemoPainter(this.memo, {this.active, super.repaint});
+  MemoPainter(this.memo, {this.active, this.draft, this.draftColor = const Color(0xFFD63B1F), super.repaint});
 
   final PageMemo? memo;
   final Stroke? active;
+  final MeasureDraft? draft;
+  final Color draftColor;
 
   @override
   void paint(Canvas canvas, Size size) {
     paintMemo(canvas, size, memo, active: active);
+    final d = draft;
+    if (d != null && d.points.isNotEmpty) paintDraft(canvas, size, d, draftColor, memo?.scale);
   }
 
   @override
@@ -25,6 +30,9 @@ void paintMemo(Canvas canvas, Size size, PageMemo? memo, {Stroke? active, bool w
   final strokes = [...?memo?.strokes, ?active];
   for (final s in strokes) {
     _paintStroke(canvas, size, s);
+  }
+  for (final m in memo?.measures ?? const <Measure>[]) {
+    paintMeasure(canvas, size, m, memo?.scale);
   }
   for (final n in memo?.notes ?? const <TextNote>[]) {
     paintNote(canvas, size, n);
@@ -107,4 +115,94 @@ void paintNote(Canvas canvas, Size size, TextNote n) {
       ..strokeWidth = (size.width * 0.0025).clamp(1.0, 6.0),
   );
   tp.paint(canvas, origin + Offset(pad, pad));
+}
+
+double _lineWidth(Size size) => (size.width * 0.0022).clamp(1.2, 8.0);
+
+/// 치수 하나 그리기: 치수선(양 끝 눈금) / 기울기선 / 면적 구역 + 값 글자
+void paintMeasure(Canvas canvas, Size size, Measure m, PageScale? scale) {
+  final pts = m.points.map((o) => Offset(o.dx * size.width, o.dy * size.height)).toList();
+  if (pts.length < 2) return;
+  final lw = _lineWidth(size);
+  final line = Paint()
+    ..color = m.color
+    ..strokeWidth = lw
+    ..style = PaintingStyle.stroke
+    ..strokeCap = StrokeCap.round
+    ..strokeJoin = StrokeJoin.round;
+  if (m.kind == MeasureKind.area) {
+    final path = Path()..addPolygon(pts, true);
+    canvas.drawPath(path, Paint()..color = m.color.withValues(alpha: 0.15));
+    canvas.drawPath(path, line);
+  } else {
+    canvas.drawLine(pts[0], pts[1], line);
+    _ticks(canvas, pts[0], pts[1], lw * 5, line);
+  }
+  final aspect = size.height / size.width;
+  final a = MeasureMath.labelAnchor(m);
+  paintMeasureLabel(canvas, size, Offset(a.dx * size.width, a.dy * size.height), MeasureMath.label(m, aspect, scale), m.color);
+}
+
+/// 선 양 끝의 짧은 수직 눈금 (치수선 모양)
+void _ticks(Canvas canvas, Offset a, Offset b, double len, Paint p) {
+  final d = b - a;
+  if (d.distance == 0) return;
+  final n = Offset(-d.dy, d.dx) / d.distance * len;
+  canvas.drawLine(a - n, a + n, p);
+  canvas.drawLine(b - n, b + n, p);
+}
+
+void paintMeasureLabel(Canvas canvas, Size size, Offset center, String text, Color color) {
+  final fs = (size.width * 0.016).clamp(10.0, 120.0);
+  final tp = TextPainter(
+    text: TextSpan(text: text, style: TextStyle(color: color, fontSize: fs, fontWeight: FontWeight.w800)),
+    textDirection: TextDirection.ltr,
+  )..layout();
+  final pad = fs * 0.3;
+  final box = Rect.fromCenter(center: center, width: tp.width + pad * 2, height: tp.height + pad);
+  canvas.drawRRect(RRect.fromRectAndRadius(box, Radius.circular(pad)), Paint()..color = const Color(0xF2FFFFFF));
+  canvas.drawRRect(
+    RRect.fromRectAndRadius(box, Radius.circular(pad)),
+    Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = (fs * 0.08).clamp(0.8, 4.0),
+  );
+  tp.paint(canvas, Offset(box.left + pad, box.top + pad / 2));
+}
+
+/// 찍고 있는 점들 (확정 전)
+void paintDraft(Canvas canvas, Size size, MeasureDraft d, Color color, PageScale? scale) {
+  final c = d.mode == MeasureMode.calibrate ? const Color(0xFFF08C00) : color;
+  final pts = d.points.map((o) => Offset(o.dx * size.width, o.dy * size.height)).toList();
+  final lw = _lineWidth(size);
+  final line = Paint()
+    ..color = c
+    ..strokeWidth = lw
+    ..style = PaintingStyle.stroke;
+  for (var i = 1; i < pts.length; i++) {
+    canvas.drawLine(pts[i - 1], pts[i], line);
+  }
+  if (d.mode == MeasureMode.area && pts.length >= 3) {
+    canvas.drawLine(pts.last, pts.first, line..color = c.withValues(alpha: 0.4));
+    line.color = c;
+  }
+  for (final p in pts) {
+    canvas.drawCircle(p, lw * 2.2, Paint()..color = c);
+  }
+  // 손가락에 가려도 위치가 보이도록 마지막 점에 긴 십자선
+  if (d.dragging) {
+    final p = pts.last;
+    final r = size.width * 0.08;
+    final cross = Paint()
+      ..color = c
+      ..strokeWidth = lw * 0.6;
+    canvas.drawLine(p - Offset(r, 0), p + Offset(r, 0), cross);
+    canvas.drawLine(p - Offset(0, r), p + Offset(0, r), cross);
+  }
+  // 거리·기울기는 찍는 동안 값을 미리 보여준다
+  if (pts.length == 2 && d.mode != MeasureMode.area && d.mode != MeasureMode.calibrate) {
+    final m = Measure(kind: d.mode.kind!, points: d.points, color: c);
+    paintMeasureLabel(canvas, size, (pts[0] + pts[1]) / 2, MeasureMath.label(m, size.height / size.width, scale), c);
+  }
 }

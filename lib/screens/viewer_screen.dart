@@ -8,10 +8,12 @@ import '../models/annotation.dart';
 import '../models/file_item.dart';
 import '../services/memo_store.dart';
 import '../widgets/color_palette.dart';
+import '../widgets/measure_draft.dart';
 import '../widgets/memo_layer.dart';
 import '../widgets/memo_painter.dart';
 import '../widgets/pin_widgets.dart';
 import '../widgets/save_copy_sheet.dart';
+import '../widgets/scale_dialogs.dart';
 
 /// 문서 보기 + 메모 화면.
 ///
@@ -46,6 +48,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   Timer? _focusTimer;
   Timer? _saveTimer;
   final TransformationController _zoom = TransformationController();
+  final MeasureDraft _draft = MeasureDraft();
 
   static const penColors = [
     Color(0xFFD63B1F), // 빨강
@@ -130,6 +133,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
     MemoStore.save(widget.document, _memo);
     _pdf?.dispose();
     _zoom.dispose();
+    _draft.dispose();
     super.dispose();
   }
 
@@ -154,10 +158,17 @@ class _ViewerScreenState extends State<ViewerScreen> {
       _page = _pdfController.pageNumber ?? _page;
     }
     _zoom.value = Matrix4.identity();
+    _draft.clear();
     setState(() => _memoMode = !_memoMode);
   }
 
   void _selectTool(MemoTool t) {
+    _draft.clear();
+    if (t == MemoTool.measure && _tool != MemoTool.measure) {
+      final hasScale = _memo.pageIfAny(_page - 1)?.scale != null;
+      _draft.setMode(hasScale ? MeasureMode.distance : MeasureMode.calibrate);
+      if (!hasScale) WidgetsBinding.instance.addPostFrameCallback((_) => _chooseScale());
+    }
     setState(() {
       final wasHl = _tool == MemoTool.highlighter;
       _tool = t;
@@ -182,6 +193,101 @@ class _ViewerScreenState extends State<ViewerScreen> {
       _memo.addNote(pageIndex, TextNote(position: pos, text: text.trim(), color: _color));
       _changed();
     }
+  }
+
+  // ───────────── 치수 재기 ─────────────
+
+  /// 페이지 세로 / 가로 (화면 방향 기준)
+  double _aspect(int pageIndex) {
+    if (_isPdf) {
+      final p = _pdf!.pages[pageIndex];
+      return p.height / p.width;
+    }
+    final s = _imageSize!;
+    return s.height / s.width;
+  }
+
+  void _selectMeasureMode(MeasureMode m) {
+    if (m == MeasureMode.calibrate) {
+      _chooseScale();
+      return;
+    }
+    final needsScale = m != MeasureMode.slope;
+    if (needsScale && _memo.pageIfAny(_page - 1)?.scale == null) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('먼저 축척을 맞춰 주세요. 기울기는 축척 없이도 잴 수 있어요.')),
+      );
+      _chooseScale();
+      return;
+    }
+    _draft.setMode(m);
+    setState(() {});
+  }
+
+  Future<void> _chooseScale() async {
+    final pageIndex = _page - 1;
+    final choice = await askScaleMethod(
+      context,
+      current: _memo.pageIfAny(pageIndex)?.scale,
+      canUseRatio: _isPdf,
+      multiPage: _pageCount > 1,
+    );
+    if (!mounted || choice == null) return;
+    switch (choice) {
+      case ScaleByPoints():
+        _draft.setMode(MeasureMode.calibrate);
+      case ScaleByRatio(:final n, :final allPages):
+        final label = '1/${_trim(n)}';
+        final pages = allPages ? List.generate(_pageCount, (i) => i) : [pageIndex];
+        _memo.setScales({
+          for (final i in pages)
+            i: (mmPerWidth: MeasureMath.scaleFromRatio(_pdf!.pages[i].width, n), label: label),
+        });
+        _changed();
+        _draft.setMode(MeasureMode.distance);
+        _snack('축척 $label 적용. 아는 치수를 한 번 재서 맞는지 확인해 보세요.');
+      case ScaleClear():
+        _memo.setScale(pageIndex, null);
+        _changed();
+        _draft.setMode(MeasureMode.calibrate);
+    }
+    setState(() {});
+  }
+
+  String _trim(double v) => v == v.roundToDouble() ? v.toInt().toString() : v.toString();
+
+  void _snack(String text) =>
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+  Future<void> _measureDone(MeasureMode mode, List<Offset> pts) async {
+    final pageIndex = _page - 1;
+    final aspect = _aspect(pageIndex);
+    if (mode == MeasureMode.calibrate) {
+      if (MeasureMath.length(pts[0], pts[1], aspect) < 0.002) {
+        _snack('두 점이 너무 가까워요. 길게 떨어진 치수선을 골라 주세요.');
+        return;
+      }
+      final r = await askRealLength(context, multiPage: _isPdf && _pageCount > 1);
+      if (r == null || !mounted) return;
+      final (realMm, allPages) = r;
+      final perWidth = MeasureMath.scaleFromPoints(pts[0], pts[1], aspect, realMm);
+      final label = '기준 ${MeasureMath.mm(realMm)}';
+      if (allPages) {
+        // 용지 크기가 다른 페이지도 같은 축척이 되도록 "1pt당 실제 mm"로 옮겨 계산
+        final perPt = perWidth / _pdf!.pages[pageIndex].width;
+        _memo.setScales({
+          for (var i = 0; i < _pageCount; i++) i: (mmPerWidth: perPt * _pdf!.pages[i].width, label: label),
+        });
+      } else {
+        _memo.setScale(pageIndex, (mmPerWidth: perWidth, label: label));
+      }
+      _changed();
+      _draft.setMode(MeasureMode.distance);
+      _snack('축척을 맞췄어요. 이제 거리·면적을 잴 수 있어요.');
+      return;
+    }
+    _memo.addMeasure(pageIndex, Measure(kind: mode.kind!, points: pts, color: _color));
+    _changed();
   }
 
   void _flash(int number) {
@@ -445,6 +551,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
                     color: _color,
                     onChanged: _changed,
                     onPlace: _place,
+                    draft: _draft,
+                    onMeasureDone: _measureDone,
                   )
                 else
                   IgnorePointer(
@@ -475,6 +583,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
       (MemoTool.highlighter, Icons.border_color, '형광펜'),
       (MemoTool.text, Icons.text_fields, '글자'),
       (MemoTool.pin, Icons.push_pin_outlined, '핀'),
+      (MemoTool.measure, Icons.straighten, '치수'),
       (MemoTool.eraser, Icons.auto_fix_normal, '지우개'),
     ];
     return Material(
@@ -489,7 +598,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
             runSpacing: 8,
             spacing: 12,
             children: [
-              Row(mainAxisSize: MainAxisSize.min, children: [
+              Wrap(spacing: 0, runSpacing: 6, children: [
                 for (final t in tools)
                   Padding(
                     padding: const EdgeInsets.only(right: 6),
@@ -501,7 +610,9 @@ class _ViewerScreenState extends State<ViewerScreen> {
                     ),
                   ),
               ]),
-              if (_tool != MemoTool.eraser)
+              if (_tool == MemoTool.measure)
+                _measureBar()
+              else if (_tool != MemoTool.eraser)
                 Wrap(spacing: 0, crossAxisAlignment: WrapCrossAlignment.center, children: [
                   for (final c in colors)
                     _ColorDot(color: c, selected: _color == c, onTap: () => setState(() => _color = c)),
@@ -538,6 +649,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
                         ? () => setState(() {
                               _page--;
                               _zoom.value = Matrix4.identity();
+                              _draft.clear();
                             })
                         : null,
                     icon: const Icon(Icons.chevron_left),
@@ -550,6 +662,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
                         ? () => setState(() {
                               _page++;
                               _zoom.value = Matrix4.identity();
+                              _draft.clear();
                             })
                         : null,
                     icon: const Icon(Icons.chevron_right),
@@ -566,6 +679,66 @@ class _ViewerScreenState extends State<ViewerScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+extension on _ViewerScreenState {
+  /// 치수 도구 막대: 종류 고르기 + 지금 축척 + 안내 + 완료/취소
+  Widget _measureBar() {
+    final scale = _memo.pageIfAny(_page - 1)?.scale;
+    return ListenableBuilder(
+      listenable: _draft,
+      builder: (context, _) {
+        final d = _draft;
+        return ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 560),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                SegmentedButton<MeasureMode>(
+                  showSelectedIcon: false,
+                  segments: [
+                    for (final m in MeasureMode.values) ButtonSegment(value: m, label: Text(m.label)),
+                  ],
+                  selected: {d.mode},
+                  onSelectionChanged: (s) => _selectMeasureMode(s.first),
+                ),
+                ActionChip(
+                  avatar: Icon(scale == null ? Icons.warning_amber : Icons.straighten, size: 18),
+                  label: Text(scale == null ? '축척 없음' : '축척 ${scale.label}'),
+                  onPressed: _chooseScale,
+                ),
+              ]),
+              const SizedBox(height: 6),
+              Row(children: [
+                Expanded(
+                  child: Text(
+                    d.mode.hint(d.points.length),
+                    style: const TextStyle(fontSize: 13, color: Color(0xFF3D4A57)),
+                  ),
+                ),
+                if (d.mode == MeasureMode.area && d.points.length >= 3)
+                  Padding(
+                    padding: const EdgeInsets.only(left: 6),
+                    child: FilledButton.tonal(
+                      onPressed: () {
+                        final pts = List<Offset>.of(d.points);
+                        d.clear();
+                        _measureDone(MeasureMode.area, pts);
+                      },
+                      child: const Text('면적 완료'),
+                    ),
+                  ),
+                if (d.points.isNotEmpty)
+                  TextButton(onPressed: d.clear, child: const Text('취소')),
+              ]),
+            ],
+          ),
+        );
+      },
     );
   }
 }
@@ -590,7 +763,7 @@ class _ToolButton extends StatelessWidget {
         borderRadius: BorderRadius.circular(10),
         onTap: onTap,
         child: SizedBox(
-          width: 58,
+          width: 54,
           height: 56,
           child: Column(mainAxisAlignment: MainAxisAlignment.center, children: [
             Icon(icon, size: 22, color: selected ? blue : const Color(0xFF3D4A57)),

@@ -1,7 +1,11 @@
+import 'dart:math' as math;
 import 'dart:ui';
 
 /// 메모 도구 종류.
-enum MemoTool { pen, highlighter, text, pin, eraser }
+enum MemoTool { pen, highlighter, text, pin, measure, eraser }
+
+/// 치수 재기 종류.
+enum MeasureKind { distance, slope, area }
 
 Offset _off(List<dynamic> j) => Offset((j[0] as num).toDouble(), (j[1] as num).toDouble());
 List<double> _offJ(Offset o) => [double.parse(o.dx.toStringAsFixed(5)), double.parse(o.dy.toStringAsFixed(5))];
@@ -103,6 +107,106 @@ class PinNote {
       );
 }
 
+/// 도면 위에서 잰 치수 하나 (거리, 기울기, 면적).
+/// 값은 저장하지 않고 그릴 때마다 페이지 축척으로 계산한다. 축척을 고치면 숫자도 같이 바뀐다.
+class Measure {
+  Measure({required this.kind, required this.points, required this.color});
+
+  final MeasureKind kind;
+
+  /// 비율 좌표. 거리·기울기는 2개, 면적은 3개 이상.
+  final List<Offset> points;
+  final Color color;
+
+  Map<String, dynamic> toJson() => {
+        'k': kind.name,
+        'p': points.map(_offJ).toList(),
+        'c': color.toARGB32(),
+      };
+
+  factory Measure.fromJson(Map<String, dynamic> j) => Measure(
+        kind: MeasureKind.values.byName(j['k'] as String),
+        points: (j['p'] as List).map((e) => _off(e as List)).toList(),
+        color: Color(j['c'] as int),
+      );
+}
+
+/// 페이지 축척. [mmPerWidth]는 "페이지 가로 전체가 실제로 몇 mm인지".
+typedef PageScale = ({double mmPerWidth, String label});
+
+/// 치수 계산. 좌표는 비율(0~1)이라 가로·세로 단위가 다르므로
+/// [aspect](= 페이지 세로 / 가로)로 세로를 맞춰서 "페이지 가로 = 1" 단위로 계산한다.
+class MeasureMath {
+  static double length(Offset a, Offset b, double aspect) =>
+      math.sqrt(math.pow(b.dx - a.dx, 2) + math.pow((b.dy - a.dy) * aspect, 2));
+
+  /// 다각형 넓이 (페이지 가로² 단위)
+  static double area(List<Offset> pts, double aspect) {
+    var s = 0.0;
+    for (var i = 0; i < pts.length; i++) {
+      final a = pts[i], b = pts[(i + 1) % pts.length];
+      s += a.dx * b.dy * aspect - b.dx * a.dy * aspect;
+    }
+    return s.abs() / 2;
+  }
+
+  /// 두 점 사이 실제 길이(mm)로 축척 계산
+  static double scaleFromPoints(Offset a, Offset b, double aspect, double realMm) => realMm / length(a, b, aspect);
+
+  /// 도면 축척 1/[n]과 페이지 가로 길이(pt)로 축척 계산. PDF를 축척대로(용지 맞춤 없이) 출력했을 때만 맞다.
+  static double scaleFromRatio(double pageWidthPt, double n) => pageWidthPt * 25.4 / 72 * n;
+
+  static String mm(double v) {
+    final r = v.round().toString();
+    final b = StringBuffer();
+    for (var i = 0; i < r.length; i++) {
+      if (i > 0 && (r.length - i) % 3 == 0) b.write(',');
+      b.write(r[i]);
+    }
+    return '$b mm';
+  }
+
+  /// 화면·사본에 표시할 글자
+  static String label(Measure m, double aspect, PageScale? scale) {
+    switch (m.kind) {
+      case MeasureKind.distance:
+        if (scale == null) return '축척 없음';
+        return mm(length(m.points[0], m.points[1], aspect) * scale.mmPerWidth);
+      case MeasureKind.slope:
+        final run = (m.points[1].dx - m.points[0].dx).abs();
+        final rise = ((m.points[1].dy - m.points[0].dy) * aspect).abs();
+        if (rise < 1e-9) return '기울기 0 (수평)';
+        if (run < 1e-9) return '수직';
+        final n = run / rise;
+        final pct = rise / run * 100;
+        return '1/${n.toStringAsFixed(n >= 10 ? 1 : 2)} (${pct.toStringAsFixed(1)}%)';
+      case MeasureKind.area:
+        if (scale == null) return '축척 없음';
+        final m2 = area(m.points, aspect) * scale.mmPerWidth * scale.mmPerWidth / 1e6;
+        return '${m2.toStringAsFixed(2)} m²';
+    }
+  }
+
+  /// 글자를 놓을 자리 (비율 좌표): 선은 가운데, 면적은 꼭짓점 평균
+  static Offset labelAnchor(Measure m) {
+    var x = 0.0, y = 0.0;
+    for (final p in m.points) {
+      x += p.dx;
+      y += p.dy;
+    }
+    return Offset(x / m.points.length, y / m.points.length);
+  }
+
+  /// 점과 선분 사이 거리 (비율 좌표 그대로)
+  static double distToSegment(Offset p, Offset a, Offset b) {
+    final ab = b - a;
+    final len2 = ab.dx * ab.dx + ab.dy * ab.dy;
+    if (len2 == 0) return (p - a).distance;
+    final t = (((p.dx - a.dx) * ab.dx + (p.dy - a.dy) * ab.dy) / len2).clamp(0.0, 1.0);
+    return (p - (a + ab * t)).distance;
+  }
+}
+
 /// 한 페이지의 메모들.
 class PageMemo {
   PageMemo();
@@ -110,19 +214,31 @@ class PageMemo {
   final List<Stroke> strokes = [];
   final List<TextNote> notes = [];
   final List<PinNote> pins = [];
+  final List<Measure> measures = [];
+  PageScale? scale;
 
-  bool get isEmpty => strokes.isEmpty && notes.isEmpty && pins.isEmpty;
+  bool get isEmpty => strokes.isEmpty && notes.isEmpty && pins.isEmpty && measures.isEmpty;
+
+  /// 저장할 것이 아무것도 없는지 (축척만 있어도 보관한다)
+  bool get isBlank => isEmpty && scale == null;
 
   Map<String, dynamic> toJson() => {
         's': strokes.map((e) => e.toJson()).toList(),
         'n': notes.map((e) => e.toJson()).toList(),
         'p': pins.map((e) => e.toJson()).toList(),
+        'm': measures.map((e) => e.toJson()).toList(),
+        if (scale != null) 'sc': {'mm': scale!.mmPerWidth, 'l': scale!.label},
       };
 
-  factory PageMemo.fromJson(Map<String, dynamic> j) => PageMemo()
-    ..strokes.addAll((j['s'] as List? ?? []).map((e) => Stroke.fromJson(e as Map<String, dynamic>)))
-    ..notes.addAll((j['n'] as List? ?? []).map((e) => TextNote.fromJson(e as Map<String, dynamic>)))
-    ..pins.addAll((j['p'] as List? ?? []).map((e) => PinNote.fromJson(e as Map<String, dynamic>)));
+  factory PageMemo.fromJson(Map<String, dynamic> j) {
+    final sc = j['sc'] as Map<String, dynamic>?;
+    return PageMemo()
+      ..strokes.addAll((j['s'] as List? ?? []).map((e) => Stroke.fromJson(e as Map<String, dynamic>)))
+      ..notes.addAll((j['n'] as List? ?? []).map((e) => TextNote.fromJson(e as Map<String, dynamic>)))
+      ..pins.addAll((j['p'] as List? ?? []).map((e) => PinNote.fromJson(e as Map<String, dynamic>)))
+      ..measures.addAll((j['m'] as List? ?? []).map((e) => Measure.fromJson(e as Map<String, dynamic>)))
+      ..scale = sc == null ? null : (mmPerWidth: (sc['mm'] as num).toDouble(), label: sc['l'] as String);
+  }
 }
 
 /// 핀과 그 핀이 있는 페이지.
@@ -143,6 +259,9 @@ class DocumentMemo {
       (_pages.entries.where((e) => !e.value.isEmpty).map((e) => e.key).toList()..sort());
 
   bool get isEmpty => annotatedPages.isEmpty;
+
+  /// 축척까지 포함해 보관할 것이 없는지
+  bool get isBlank => _pages.values.every((p) => p.isBlank);
   bool get canUndo => _history.isNotEmpty;
 
   /// 모든 핀 (페이지 순, 번호 순).
@@ -172,6 +291,20 @@ class DocumentMemo {
     return pin;
   }
 
+  void addMeasure(int pageIndex, Measure m) {
+    page(pageIndex).measures.add(m);
+    _history.add(_HistoryEntry.added(pageIndex, m));
+  }
+
+  /// 페이지 축척 정하기 (되돌리기 가능)
+  void setScale(int pageIndex, PageScale? scale) => setScales({pageIndex: scale});
+
+  /// 여러 페이지 축척을 한 번에 (되돌리기 한 번으로 모두 원래대로)
+  void setScales(Map<int, PageScale?> scales) {
+    _history.add(_HistoryEntry.scale({for (final i in scales.keys) i: page(i).scale}));
+    scales.forEach((i, s) => page(i).scale = s);
+  }
+
   void editPin(PinNote pin, String text) {
     final before = pin.text;
     pin.text = text;
@@ -199,6 +332,22 @@ class DocumentMemo {
         return true;
       }
     }
+    for (var i = p.measures.length - 1; i >= 0; i--) {
+      final m = p.measures[i];
+      final pts = m.points;
+      var near = false;
+      for (var k = 0; k < pts.length - 1 && !near; k++) {
+        near = MeasureMath.distToSegment(point, pts[k], pts[k + 1]) <= radius;
+      }
+      if (!near && m.kind == MeasureKind.area) {
+        near = MeasureMath.distToSegment(point, pts.last, pts.first) <= radius;
+      }
+      if (near) {
+        p.measures.removeAt(i);
+        _history.add(_HistoryEntry.removed(pageIndex, m, i));
+        return true;
+      }
+    }
     for (var i = p.strokes.length - 1; i >= 0; i--) {
       final s = p.strokes[i];
       if (s.points.any((q) => (q - point).distance <= radius + s.width)) {
@@ -218,13 +367,19 @@ class DocumentMemo {
       (item as PinNote).text = h.previousText!;
       return;
     }
+    if (h.kind == _Kind.scale) {
+      h.previousScales!.forEach((i, s) => page(i).scale = s);
+      return;
+    }
     final p = page(h.pageIndex);
     if (h.kind == _Kind.added) {
+      if (item is Measure) p.measures.remove(item);
       if (item is Stroke) p.strokes.remove(item);
       if (item is TextNote) p.notes.remove(item);
       if (item is PinNote) p.pins.remove(item);
     } else {
       final i = h.index!;
+      if (item is Measure) p.measures.insert(i.clamp(0, p.measures.length), item);
       if (item is Stroke) p.strokes.insert(i.clamp(0, p.strokes.length), item);
       if (item is TextNote) p.notes.insert(i.clamp(0, p.notes.length), item);
       if (item is PinNote) p.pins.insert(i.clamp(0, p.pins.length), item);
@@ -234,7 +389,10 @@ class DocumentMemo {
   Map<String, dynamic> toJson() => {
         'v': 1,
         'lastPin': _lastPinNumber,
-        'pages': {for (final i in annotatedPages) '$i': _pages[i]!.toJson()},
+        'pages': {
+          for (final e in _pages.entries)
+            if (!e.value.isBlank) '${e.key}': e.value.toJson(),
+        },
       };
 
   factory DocumentMemo.fromJson(Map<String, dynamic> j) {
@@ -250,25 +408,35 @@ class DocumentMemo {
   }
 }
 
-enum _Kind { added, removed, edited }
+enum _Kind { added, removed, edited, scale }
 
 class _HistoryEntry {
   _HistoryEntry.added(this.pageIndex, this.item)
       : kind = _Kind.added,
         index = null,
-        previousText = null;
+        previousText = null,
+        previousScales = null;
   _HistoryEntry.removed(this.pageIndex, this.item, this.index)
       : kind = _Kind.removed,
-        previousText = null;
+        previousText = null,
+        previousScales = null;
   _HistoryEntry.edited(PinNote pin, this.previousText)
       : item = pin,
         pageIndex = -1,
         kind = _Kind.edited,
-        index = null;
+        index = null,
+        previousScales = null;
+  _HistoryEntry.scale(this.previousScales)
+      : item = const Object(),
+        pageIndex = -1,
+        kind = _Kind.scale,
+        index = null,
+        previousText = null;
 
   final int pageIndex;
   final Object item;
   final _Kind kind;
   final int? index;
   final String? previousText;
+  final Map<int, PageScale?>? previousScales;
 }

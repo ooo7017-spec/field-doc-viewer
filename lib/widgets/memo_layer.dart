@@ -1,6 +1,7 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../models/annotation.dart';
+import 'measure_draft.dart';
 import 'memo_painter.dart';
 
 /// 메모 모드에서 페이지 위에 올라가는 입력 층.
@@ -14,6 +15,8 @@ class MemoLayer extends StatefulWidget {
     required this.color,
     required this.onChanged,
     required this.onPlace,
+    required this.draft,
+    required this.onMeasureDone,
   });
 
   final DocumentMemo memo;
@@ -25,6 +28,12 @@ class MemoLayer extends StatefulWidget {
   /// 글자·핀 도구로 페이지를 눌렀을 때 (위치는 비율 좌표)
   final Future<void> Function(MemoTool tool, Offset position) onPlace;
 
+  /// 치수 도구에서 찍고 있는 점
+  final MeasureDraft draft;
+
+  /// 치수 점을 다 찍었을 때
+  final Future<void> Function(MeasureMode mode, List<Offset> points) onMeasureDone;
+
   @override
   State<MemoLayer> createState() => _MemoLayerState();
 }
@@ -32,6 +41,7 @@ class MemoLayer extends StatefulWidget {
 class _MemoLayerState extends State<MemoLayer> {
   final Set<int> _pointers = {};
   Stroke? _active;
+  bool _addedThisDown = false;
 
   Offset _norm(Offset local, Size size) => Offset(
         (local.dx / size.width).clamp(0.0, 1.0),
@@ -40,13 +50,25 @@ class _MemoLayerState extends State<MemoLayer> {
 
   void _down(PointerDownEvent e, Size size) {
     _pointers.add(e.pointer);
+    final d = widget.draft;
     if (_pointers.length > 1) {
-      // 두 손가락이면 확대·이동이므로 그리던 선은 취소
+      // 두 손가락이면 확대·이동이므로 그리던 선·방금 찍은 점은 취소
       setState(() => _active = null);
+      if (_addedThisDown && d.points.isNotEmpty) {
+        d.points.removeLast();
+        d.dragging = false;
+        _addedThisDown = false;
+        d.changed();
+      }
       return;
     }
     final pt = _norm(e.localPosition, size);
     switch (widget.tool) {
+      case MemoTool.measure:
+        d.points.add(pt);
+        d.dragging = true;
+        _addedThisDown = true;
+        d.changed();
       case MemoTool.pen:
       case MemoTool.highlighter:
         final hl = widget.tool == MemoTool.highlighter;
@@ -67,6 +89,14 @@ class _MemoLayerState extends State<MemoLayer> {
   void _move(PointerMoveEvent e, Size size) {
     if (_pointers.length != 1) return;
     final pt = _norm(e.localPosition, size);
+    if (widget.tool == MemoTool.measure) {
+      final d = widget.draft;
+      if (d.dragging && d.points.isNotEmpty) {
+        d.points[d.points.length - 1] = pt;
+        d.changed();
+      }
+      return;
+    }
     if (_active != null) {
       setState(() => _active!.points.add(pt));
     } else if (widget.tool == MemoTool.eraser) {
@@ -78,6 +108,31 @@ class _MemoLayerState extends State<MemoLayer> {
     final wasSingle = _pointers.length == 1;
     _pointers.remove(e.pointer);
     if (!wasSingle) return;
+    if (widget.tool == MemoTool.measure) {
+      final d = widget.draft;
+      if (!_addedThisDown) return;
+      _addedThisDown = false;
+      d.dragging = false;
+      final pts = d.points;
+      final need = d.mode.pointCount;
+      var done = need != null && pts.length >= need;
+      if (d.mode == MeasureMode.area && pts.length >= 4) {
+        // 첫 점 가까이를 다시 누르면 구역을 닫는다
+        final first = Offset(pts.first.dx * size.width, pts.first.dy * size.height);
+        final last = Offset(pts.last.dx * size.width, pts.last.dy * size.height);
+        if ((first - last).distance < size.width * 0.025) {
+          pts.removeLast();
+          done = true;
+        }
+      }
+      d.changed();
+      if (done) {
+        final copy = List<Offset>.of(pts);
+        d.clear();
+        await widget.onMeasureDone(d.mode, copy);
+      }
+      return;
+    }
     if (_active != null) {
       widget.memo.addStroke(widget.pageIndex, _active!);
       setState(() => _active = null);
@@ -99,10 +154,22 @@ class _MemoLayerState extends State<MemoLayer> {
         onPointerCancel: (e) {
           _pointers.remove(e.pointer);
           setState(() => _active = null);
+          if (_addedThisDown && widget.draft.points.isNotEmpty) {
+            widget.draft.points.removeLast();
+            widget.draft.dragging = false;
+            widget.draft.changed();
+          }
+          _addedThisDown = false;
         },
         child: CustomPaint(
           size: size,
-          painter: MemoPainter(widget.memo.pageIfAny(widget.pageIndex), active: _active),
+          painter: MemoPainter(
+            widget.memo.pageIfAny(widget.pageIndex),
+            active: _active,
+            draft: widget.tool == MemoTool.measure ? widget.draft : null,
+            draftColor: widget.color,
+            repaint: widget.draft,
+          ),
         ),
       );
     });

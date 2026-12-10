@@ -33,6 +33,9 @@ class CopyExporter {
         for (final s in pm.strokes) {
           _drawStroke(g, size, s);
         }
+        for (final m in pm.measures) {
+          _drawMeasure(g, size, m, pm.scale);
+        }
         for (final n in pm.notes) {
           _drawNote(g, size, n);
         }
@@ -144,6 +147,51 @@ class CopyExporter {
     } else {
       g.drawPath(path, pen: pen);
     }
+  }
+
+  static void _drawMeasure(PdfGraphics g, Size size, Measure m, PageScale? scale) {
+    final pts = m.points.map((o) => Offset(o.dx * size.width, o.dy * size.height)).toList();
+    if (pts.length < 2) return;
+    final lw = (size.width * 0.0022).clamp(0.6, 4.0);
+    final pen = PdfPen(_c(m.color), width: lw, lineCap: PdfLineCap.round, lineJoin: PdfLineJoin.round);
+    if (m.kind == MeasureKind.area) {
+      g.save();
+      g.setTransparency(0.15);
+      g.drawPolygon(pts, brush: PdfSolidBrush(_c(m.color)));
+      g.restore();
+      g.drawPolygon(pts, pen: pen);
+    } else {
+      g.drawLine(pen, pts[0], pts[1]);
+      final d = pts[1] - pts[0];
+      if (d.distance > 0) {
+        final n = Offset(-d.dy, d.dx) / d.distance * lw * 5;
+        g.drawLine(pen, pts[0] - n, pts[0] + n);
+        g.drawLine(pen, pts[1] - n, pts[1] + n);
+      }
+    }
+    final text = MeasureMath.label(m, size.height / size.width, scale);
+    final fs = (size.width * 0.016).clamp(5.0, 60.0);
+    final font = PdfTrueTypeFont(_fontBytes!, fs);
+    final t = font.measureString(text);
+    final a = MeasureMath.labelAnchor(m);
+    final pad = fs * 0.3;
+    final box = Rect.fromCenter(
+      center: Offset(a.dx * size.width, a.dy * size.height),
+      width: t.width + pad * 2,
+      height: t.height + pad,
+    );
+    g.drawRectangle(
+      pen: PdfPen(_c(m.color), width: (fs * 0.08).clamp(0.3, 2.0)),
+      brush: PdfSolidBrush(PdfColor(255, 255, 255)),
+      bounds: box,
+    );
+    g.drawString(
+      text,
+      font,
+      brush: PdfSolidBrush(_c(m.color)),
+      bounds: box,
+      format: PdfStringFormat(alignment: PdfTextAlignment.center, lineAlignment: PdfVerticalAlignment.middle),
+    );
   }
 
   static void _drawNote(PdfGraphics g, Size size, TextNote n) {
