@@ -6,9 +6,35 @@ import 'services/app_state.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
-  await pdfrxFlutterInitialize();
-  await AppState.init();
+  try {
+    await pdfrxFlutterInitialize();
+    await AppState.init();
+  } catch (e, st) {
+    // 시작 준비에 실패해도 앱이 그냥 꺼지지 않고 이유를 보여준다
+    runApp(_StartupError(error: '$e\n\n$st'));
+    return;
+  }
   runApp(const FieldDocApp());
+}
+
+class _StartupError extends StatelessWidget {
+  const _StartupError({required this.error});
+  final String error;
+
+  @override
+  Widget build(BuildContext context) {
+    return MaterialApp(
+      debugShowCheckedModeBanner: false,
+      home: Scaffold(
+        body: SafeArea(
+          child: SingleChildScrollView(
+            padding: const EdgeInsets.all(24),
+            child: SelectableText('앱을 시작하지 못했어요. 이 화면을 캡처해서 보내 주세요.\n\n$error'),
+          ),
+        ),
+      ),
+    );
+  }
 }
 
 /// 현장 문서 뷰어 앱.
