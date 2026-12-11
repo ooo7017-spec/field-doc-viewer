@@ -1,4 +1,4 @@
-# ZWCAD 확인 창 자동 처리 (변환 중에만 따로 실행)
+﻿# ZWCAD 확인 창 자동 처리 (변환 중에만 따로 실행)
 # 글꼴 없음·프록시 개체·외부참조 알림처럼 도면을 열 때 뜨는 창이 변환을 멈추지 않도록,
 # ZWCAD가 띄운 표준 대화상자를 찾아 제목과 내용을 기록하고 기본 단추(엔터)를 눌러 닫는다.
 param([string]$Pids, [string]$LogFile, [string]$StopFlag, [int]$MaxMinutes = 15)
@@ -27,6 +27,9 @@ public static class FdvDlg {
     foreach (var h in found) {
       var parts = new List<string>();
       EnumChildWindows(h, (c, l) => { var t = Txt(c); if (t.Length > 0 && IsWindowVisible(c)) parts.Add(t.Replace("\r", " ").Replace("\n", " ")); return true; }, IntPtr.Zero);
+      string all = Txt(h) + " " + string.Join(" ", parts);
+      // 출력 진행 창은 건드리지 않는다 (기본 단추가 '시트 취소'라서 누르면 출력이 망가진다)
+      if (all.Contains("진행") || all.Contains("게시") || all.IndexOf("progress", StringComparison.OrdinalIgnoreCase) >= 0 || all.IndexOf("publish", StringComparison.OrdinalIgnoreCase) >= 0) continue;
       long def = SendMessage(h, 0x0400, IntPtr.Zero, IntPtr.Zero).ToInt64();   // DM_GETDEFID
       int id = ((def >> 16) & 0xFFFF) == 0x534B ? (int)(def & 0xFFFF) : 1;     // 기본 단추, 없으면 확인(IDOK)
       log.Add("[" + Txt(h) + "] " + string.Join(" | ", parts) + "  -> 단추 " + id);

@@ -1,4 +1,4 @@
-# pwsh -File tests/lib.tests.ps1  (리눅스/윈도우 어디서나)
+﻿# pwsh -File tests/lib.tests.ps1  (리눅스/윈도우 어디서나)
 $ErrorActionPreference = 'Stop'
 . "$PSScriptRoot/../lib.ps1"
 $fail = 0
@@ -63,6 +63,15 @@ Check '두 번째 줄 왼쪽부터' ($f[1].MinY -eq -51000 -and $f[1].MinX -eq 0
 # 도곽 없이 작은 반복 개체만 있으면 도곽으로 착각하지 않는다
 $f = @(Select-Frames @($real | Where-Object { $_.Kind -eq 'block' }) 230000 410000)
 Check '작은 반복 개체는 도곽 아님' ($f.Count -eq 0)
+# 실제 사례(외피전개도): A1 1/75 도곽 블록(63,075 x 44,550) 2열 x 8줄, 왼쪽 열엔 치수 안내 블록,
+# 맨 아래 둘째 줄 도곽 안엔 비슷한 크기의 글자·지시선 블록이 들어 있다
+$cl = New-Object 'System.Collections.Generic.List[object]'
+foreach ($r in -1..6) { foreach ($cc in 1..2) { $cl.Add((NewC 'block' (63075 * $cc) (44550 * $r) (63075 * $cc + 63075) (44550 * $r + 44550) 'X-Sheet')) } }
+foreach ($r in @(-1, 0, 1, 4, 5, 6, 7)) { $cl.Add((NewC 'block' 0 (44550 * $r) 53888 (44550 * $r + 39450) 'DIM GUIDE')) }
+foreach ($y in @(95700, 140250)) { $cl.Add((NewC 'block' 7074 $y 52093 ($y + 29114) '단면지시선')) }
+foreach ($x in @(67749, 130824)) { $cl.Add((NewC 'block' $x 6177 ($x + 49220) 34823 'TEXT')); $cl.Add((NewC 'block' ($x + 2400) 6600 ($x + 47419) 35714 '단면지시선')) }
+$f = @(Select-Frames $cl.ToArray() 230508 401025)
+Check "표준 용지 크기 도곽 우선: 16장 ($($f.Count)장)" ($f.Count -eq 16 -and @($f | Where-Object { $_.Name -ne 'X-Sheet' }).Count -eq 0)
 Check '사각형 폴리선' (Test-RectCoords @(0,0, 10,0, 10,7, 0,7))
 Check '사다리꼴 아님' (-not (Test-RectCoords @(0,0, 10,0, 9,7, 0,7)))
 

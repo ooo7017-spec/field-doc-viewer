@@ -1,4 +1,4 @@
-# 현장 문서 PDF 변환기 - 계산용 함수 모음 (ZWCAD 없이도 시험할 수 있는 부분)
+﻿# 현장 문서 PDF 변환기 - 계산용 함수 모음 (ZWCAD 없이도 시험할 수 있는 부분)
 
 $script:Papers = @(
   @{ Name = 'A0'; L = 1189.0; S = 841.0 },
@@ -102,12 +102,33 @@ public static class FdvFrames {
     double tx = W(b) * 0.01, ty = H(b) * 0.01;
     return X1[a] >= X1[b] - tx && X2[a] <= X2[b] + tx && Y1[a] >= Y1[b] - ty && Y2[a] <= Y2[b] + ty;
   }
+  static readonly double[] PL = { 1189, 841, 594, 420, 297 };
+  static readonly double[] PS = { 841, 594, 420, 297, 210 };
+  static readonly double[] SC = { 1, 2, 5, 10, 20, 25, 30, 40, 50, 60, 75, 100, 120, 150, 200, 250, 300, 400, 500, 600, 700, 800, 1000, 1200, 1500, 2000, 2500, 3000, 5000 };
+  static bool Exact(int i) {
+    double L = Math.Max(W(i), H(i)), S = Math.Min(W(i), H(i));
+    foreach (double n in SC)
+      for (int p = 0; p < PL.Length; p++)
+        if (Math.Abs(L / n - PL[p]) <= PL[p] * 0.012 && Math.Abs(S / n - PS[p]) <= PS[p] * 0.012) return true;
+    return false;
+  }
   public static int[] Select(double[] x1, double[] y1, double[] x2, double[] y2, double extW, double extH) {
     X1 = x1; Y1 = y1; X2 = x2; Y2 = y2;
     int n = x1.Length;
     var valid = new List<int>();
     for (int i = 0; i < n; i++) {
       if (W(i) > 0 && H(i) > 0 && !double.IsNaN(A(i)) && !double.IsInfinity(A(i))) valid.Add(i);
+    }
+    // 1순위: 표준 용지 x 표준 축척과 딱 맞는 크기(예: A1 1/75 = 63,075 x 44,550)
+    var exact = new List<int>();
+    foreach (int i in valid) if (Exact(i)) exact.Add(i);
+    if (exact.Count > 0) {
+      double mx = 0;
+      foreach (int i in exact) mx = Math.Max(mx, A(i));
+      var ek = new List<int>();
+      foreach (int i in exact) if (A(i) >= 0.15 * mx) ek.Add(i);
+      int[] r = Finish(ek, extW, extH);
+      if (r.Length > 0) return r;
     }
     // 같은 크기끼리 묶기 (약 1.25% 단위). 서로 다른 자리에 2번 이상 나오면 "반복되는 틀"
     var groups = new Dictionary<string, List<int>>();
@@ -142,6 +163,9 @@ public static class FdvFrames {
     foreach (int i in q) maxA = Math.Max(maxA, A(i));
     var k = new List<int>();
     foreach (int i in q) if (A(i) >= 0.15 * maxA) k.Add(i);
+    return Finish(k, extW, extH);
+  }
+  static int[] Finish(List<int> k, double extW, double extH) {
     // 다른 후보 안에 들어 있는 것(안쪽 테두리, 표제란)은 빼고, 같은 자리 겹침은 하나만
     var keep = new List<int>();
     for (int ii = 0; ii < k.Count; ii++) {

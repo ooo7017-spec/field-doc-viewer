@@ -1,4 +1,4 @@
-# 현장 문서 PDF 변환기 - 도면(DWG) 하나를 ZWCAD로 PDF 만들기
+﻿# 현장 문서 PDF 변환기 - 도면(DWG) 하나를 ZWCAD로 PDF 만들기
 #
 # 출력 기준 (자동)
 #  1) 배치(레이아웃) 탭에 그린 내용이 있으면: 탭마다 한 페이지 (각 탭의 출력 설정 그대로, 장치만 PDF로)
@@ -97,6 +97,8 @@ try {
   Log '  도면 여는 중'
   $doc = Invoke-Com { $zw.Documents.Open($Dwg, $true) } 180
   Log '  도면 열림'
+  # 출력은 백그라운드가 아니라 바로(끝날 때까지 기다리게)
+  try { $doc.SetVariable('BACKGROUNDPLOT', 0) } catch {}
   # 도면을 열 때 자동으로 실행되는 리습 명령이 입력을 기다리고 있으면 ZWCAD가 다른 요청에 답하지 않는다.
   # 잠깐 기다렸다가 진행 중인 명령을 취소(Ctrl+C 두 번)한다.
   Start-Sleep -Seconds 3
@@ -186,10 +188,28 @@ try {
       $ss.Select(5, $missingArg, $missingArg, $codes, $vals)
       $cnt = [int]$ss.Count
       Log "  꽉 찬 채움 ${cnt}개"
+      # 잠긴 레이어의 개체는 색을 못 바꾸므로 잠금을 풀어 둔다 (원본은 저장하지 않음)
+      if ($cnt -gt 0) {
+        $unl = 0
+        try { foreach ($ly in $doc.Layers) { try { if ([bool]$ly.Lock) { $ly.Lock = $false; $unl++ } } catch {} } } catch {}
+        if ($unl -gt 0) { Log "  잠긴 레이어 ${unl}개 잠시 풀기" }
+      }
+      $firstErr = $null
       for ($i = 0; $i -lt $cnt; $i++) {
         if ($i -gt 0 -and $i % 1000 -eq 0) { Log "  채움 $i/$cnt" }
-        try { $ss.Item($i).color = 254; $hn++ } catch {}
+        $e = $null
+        try { $e = $ss.Item($i) } catch { if (-not $firstErr) { $firstErr = "개체 읽기: $($_.Exception.Message)" }; continue }
+        $done = $false
+        try { $e.Color = 254; $done = $true } catch { if (-not $firstErr) { $firstErr = "Color: $($_.Exception.Message)" } }
+        if (-not $done) {
+          try { $tc = $e.TrueColor; $tc.ColorIndex = 254; $e.TrueColor = $tc; $done = $true } catch { if (-not $firstErr) { $firstErr = "TrueColor: $($_.Exception.Message)" } }
+        }
+        if (-not $done) {
+          try { $e.Layer = '0'; $e.Color = 254; $done = $true } catch {}
+        }
+        if ($done) { $hn++ }
       }
+      if ($firstErr -and $hn -lt $cnt) { Log "  채움 색 바꾸기 실패 예: $firstErr" }
     } catch { Log "  채움 찾기 실패(건너뜀): $($_.Exception.Message)" }
     finally { if ($ss) { try { $ss.Delete() } catch {} } }
     # 블록 안 채움까지 바꾸는 건 오래 걸려서 설정(hatchInBlocks)을 켰을 때만
@@ -248,13 +268,27 @@ try {
   # 도면의 UCS(사용자 좌표계)가 세계 좌표와 다르면 기록하고, 좌표 변환에 쓴다
   try {
     $uo = $doc.GetVariable('UCSORG'); $ux0 = $doc.GetVariable('UCSXDIR')
-    Log ("  UCS 원점 {0:N0},{1:N0} / X방향 {2:N2},{3:N2} / 세계좌표계={4}" -f [double]$uo[0], [double]$uo[1], [double]$ux0[0], [double]$ux0[1], $doc.GetVariable('WORLDUCS'))
+    Log ("  UCS 원점 {0:0} / {1:0}, X방향 {2:N2},{3:N2} / 세계좌표계={4}" -f [double]$uo[0], [double]$uo[1], [double]$ux0[0], [double]$ux0[1], $doc.GetVariable('WORLDUCS'))
   } catch {}
-  function Convert-ToUcs([double]$x, [double]$y) {
-    try {
-      $r = $doc.Utility.TranslateCoordinates([double[]]@($x, $y, 0.0), 0, 1, 0)
-      return @([double]$r[0], [double]$r[1])
-    } catch { return @($x, $y) }
+  # 출력 창 좌표는 '화면 좌표(DCS)' 기준이다: 세계 좌표에서 화면 기준점(TARGET)을 빼야 한다.
+  # (이걸 안 빼면 도곽이 아니라 엉뚱한 곳이 찍힌다)
+  # 모델 탭이 켜진 뒤에 읽어야 해서 첫 도곽 출력 때 한 번 읽는다
+  $script:tgt = $null; $script:twist = 0.0
+  function Read-Target {
+    if ($script:tgt) { return }
+    $script:tgt = @(0.0, 0.0)
+    try { $t = $doc.GetVariable('TARGET'); $script:tgt = @([double]$t[0], [double]$t[1]) } catch {}
+    try { $script:twist = [double]$doc.GetVariable('VIEWTWIST') } catch {}
+    Log ("  화면 기준점(TARGET) {0:0} / {1:0}, 화면 회전 {2:0.###}" -f $script:tgt[0], $script:tgt[1], $script:twist)
+  }
+  function Convert-ToPlotWin([double]$x, [double]$y) {
+    if ([Math]::Abs($script:twist) -gt 1e-9) {
+      try {
+        $r = $doc.Utility.TranslateCoordinates([double[]]@($x, $y, 0.0), 0, 2, 0)   # 세계 -> 화면(DCS)
+        return @([double]$r[0], [double]$r[1])
+      } catch {}
+    }
+    return @(($x - $script:tgt[0]), ($y - $script:tgt[1]))
   }
 
   function Set-PdfDevice($l) {
@@ -358,7 +392,7 @@ try {
       $frames = @(Select-Frames $cands.ToArray() $extW $extH)
       Log "  도곽 후보 $($cands.Count)개 중 도곽 $($frames.Count)장"
       $fi = 0
-      foreach ($f in $frames) { $fi++; Log ("    도곽 {0}: {1} {2} / {3:N0},{4:N0} ~ {5:N0},{6:N0}" -f $fi, $f.Kind, $f.Name, $f.MinX, $f.MinY, $f.MaxX, $f.MaxY) }
+      foreach ($f in $frames) { $fi++; Log ("    도곽 {0}: {1} {2} / {3:0} / {4:0}  ~  {5:0} / {6:0}" -f $fi, $f.Kind, $f.Name, $f.MinX, $f.MinY, $f.MaxX, $f.MaxY) }
     } catch {
       Log "  도곽 찾기 실패, 모델 전체로 출력: $($_.Exception.Message)"
       $frames = @()
@@ -407,14 +441,15 @@ try {
         if (-not $m) { $ps = $null; $m = Select-Media $medias 841 594 $land }
         if ($m) { Invoke-Com { $l.CanonicalMediaName = $m.Name } | Out-Null; Invoke-Com { $l.PlotRotation = $(if ($m.Rotate) { 1 } else { 0 }) } | Out-Null }
         Invoke-Com { $l.PaperUnits = 1 } | Out-Null   # mm
-        # 창 좌표는 현재 UCS 기준으로 받으므로, 도곽 좌표(WCS)를 UCS로 바꿔 넣는다
-        $w1 = Convert-ToUcs $f.MinX $f.MinY; $w2 = Convert-ToUcs $f.MaxX $f.MaxY
-        $w3 = Convert-ToUcs $f.MinX $f.MaxY; $w4 = Convert-ToUcs $f.MaxX $f.MinY
+        # 창 좌표는 화면 좌표(DCS) 기준이라, 도곽 좌표(세계)를 바꿔 넣는다
+        Read-Target
+        $w1 = Convert-ToPlotWin $f.MinX $f.MinY; $w2 = Convert-ToPlotWin $f.MaxX $f.MaxY
+        $w3 = Convert-ToPlotWin $f.MinX $f.MaxY; $w4 = Convert-ToPlotWin $f.MaxX $f.MinY
         $ux = @($w1[0], $w2[0], $w3[0], $w4[0]); $uy = @($w1[1], $w2[1], $w3[1], $w4[1])
         $ll = [double[]]@(($ux | Measure-Object -Minimum).Minimum, ($uy | Measure-Object -Minimum).Minimum)
         $ur = [double[]]@(($ux | Measure-Object -Maximum).Maximum, ($uy | Measure-Object -Maximum).Maximum)
         Invoke-Com { $l.SetWindowToPlot($ll, $ur) } | Out-Null
-        Log ("  [$($pg.Label)] 창 {0:N0},{1:N0} ~ {2:N0},{3:N0}" -f $ll[0], $ll[1], $ur[0], $ur[1])
+        Log ("  [$($pg.Label)] 출력 창(화면 좌표) {0:0} / {1:0}  ~  {2:0} / {3:0}" -f $ll[0], $ll[1], $ur[0], $ur[1])
         Invoke-Com { $l.PlotType = 4 } | Out-Null     # 창(Window)
         if ($ps) {
           Invoke-Com { $l.UseStandardScale = $false } | Out-Null
