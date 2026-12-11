@@ -174,9 +174,27 @@ try {
   if (-not $device) { throw ('ZWCAD에서 PDF 출력 장치를 찾지 못했어요. 장치 목록: ' + ($devices -join ', ')) }
   Log "  출력 장치: $device"
 
+  # 흑백 출력: 설정(plotStyle)이 없으면 회색조(grayscale.ctb). 완전 흑백은 monochrome.ctb
+  $wantStyle = 'grayscale.ctb'
+  try { $cfgFile = Join-Path $Here 'config.json'; if (Test-Path $cfgFile) { $c = Get-Content $cfgFile -Raw -Encoding UTF8 | ConvertFrom-Json; if ($c.plotStyle) { $wantStyle = [string]$c.plotStyle } } } catch {}
+  $styleNames = @()
+  try { $styleNames = @($modelLayout.GetPlotStyleTableNames()) } catch {}
+  function Set-PlotStyle($l) {
+    if ($wantStyle -eq 'color') { return }
+    $tries = @($wantStyle, 'monochrome.ctb', 'monochrome.stb')
+    foreach ($t in $tries) {
+      $hit = $styleNames | Where-Object { $_ -ieq $t } | Select-Object -First 1
+      if (-not $hit -and $styleNames.Count -gt 0) { continue }
+      if (-not $hit) { $hit = $t }
+      try { $l.StyleSheet = $hit; $l.PlotWithPlotStyles = $true; return } catch {}
+    }
+    Log '  흑백 출력 스타일을 못 정해서 색 그대로 출력'
+  }
+
   function Set-PdfDevice($l) {
     Invoke-Com { $l.ConfigName = $device } | Out-Null
     Invoke-Com { $l.RefreshPlotDeviceInfo() } | Out-Null
+    Set-PlotStyle $l
     return @(Invoke-Com { $l.GetCanonicalMediaNames() })
   }
 
@@ -217,9 +235,14 @@ try {
       # 선택 세트를 개체 종류별로 따로 만든다. 사각형은 꼭짓점 4개짜리 폴리선만 (속도)
       $passes = @(
         @{ Name = '블록'; Codes = [int16[]]@(0, 410); Values = [object[]]@('INSERT', 'Model') },
-        @{ Name = '사각형'; Codes = [int16[]]@(0, 410, 90); Values = [object[]]@('LWPOLYLINE', 'Model', [int]4) }
+        @{ Name = '사각형'; Codes = [int16[]]@(0, 410, -4, 90, 90, -4); Values = [object[]]@('LWPOLYLINE', 'Model', '<OR', [int]4, [int]5, 'OR>') },
+        @{ Name = '폴리선'; Codes = [int16[]]@(0, 410); Values = [object[]]@('LWPOLYLINE', 'Model'); OnlyIfEmpty = '사각형' }
       )
+      $passCounts = @{}
       foreach ($pass in $passes) {
+        # '사각형' 필터가 안 먹는 ZWCAD 버전이면 폴리선 전체를 직접 본다
+        if ($pass.OnlyIfEmpty -and $passCounts[$pass.OnlyIfEmpty] -gt 0) { continue }
+        $before = $cands.Count
         $ss = $null
         try {
           $ss = $doc.SelectionSets.Add('FDV' + (Get-Random))
@@ -237,8 +260,9 @@ try {
                 $e.GetBoundingBox([ref]$mn, [ref]$mx)
                 $cands.Add([pscustomobject]@{ Kind = 'block'; Name = $bn; MinX = [double]$mn[0]; MinY = [double]$mn[1]; MaxX = [double]$mx[0]; MaxY = [double]$mx[1] })
               } else {
-                if (-not [bool]$e.Closed) { continue }
                 $co = [double[]]$e.Coordinates
+                if ($co.Count -eq 10 -and [Math]::Abs($co[0] - $co[8]) -lt 1e-6 -and [Math]::Abs($co[1] - $co[9]) -lt 1e-6) { $co = $co[0..7] }
+                elseif (-not [bool]$e.Closed) { continue }
                 if (Test-RectCoords $co) {
                   $xs = @($co[0], $co[2], $co[4], $co[6]); $ys = @($co[1], $co[3], $co[5], $co[7])
                   $cands.Add([pscustomobject]@{ Kind = 'rect'; Name = ''
@@ -253,12 +277,18 @@ try {
         } finally {
           if ($ss) { try { $ss.Delete() } catch {} }
         }
+        $passCounts[$pass.Name] = $total
+        Log "  $($pass.Name)에서 도곽 후보 $($cands.Count - $before)개"
+        $total = 0
       }
       try {
         $emin = $doc.GetVariable('EXTMIN'); $emax = $doc.GetVariable('EXTMAX')
         $extW = [double]$emax[0] - [double]$emin[0]; $extH = [double]$emax[1] - [double]$emin[1]
       } catch {}
       if ($extW -le 0 -or $extH -le 0 -or $extW -gt 1e12) { $extW = 1; $extH = 1 }
+      # 기록용: 자주 나오는 크기
+      $sizes = @($cands | Group-Object { '{0:N0} x {1:N0}' -f ($_.MaxX - $_.MinX), ($_.MaxY - $_.MinY) } | Sort-Object Count -Descending | Select-Object -First 5 | ForEach-Object { "$($_.Name) ($($_.Count))" })
+      Log ('  후보 크기: ' + ($sizes -join ', ') + ('  / 도면 범위 {0:N0} x {1:N0}' -f $extW, $extH))
       $frames = @(Select-Frames @($cands) $extW $extH)
       Log "  도곽 후보 $($cands.Count)개 중 도곽 $($frames.Count)장"
     } catch {

@@ -37,6 +37,19 @@ Check '겹친 후보 하나만' ($f.Count -eq 1)
 # 도면 한가운데 작은 √2 사각형 하나뿐이면 도곽 아님
 $f = @(Select-Frames @((NewC 'rect' 100 100 1514 1100)) 100000 100000)
 Check '엉뚱한 사각형 무시' ($f.Count -eq 0)
+# 여러 장을 감싸는 큰 테두리가 있어도 안쪽 도곽들을 찾는다 (3x2 격자 + 바깥 테두리)
+$grid = @((NewC 'rect' (-1000) (-1000) 260000 125000))
+foreach ($r in 0..1) { foreach ($cc in 0..2) { $grid += (NewC 'rect' (86000 * $cc) (61000 * $r) (86000 * $cc + 84100) (61000 * $r + 59400)) } }
+$f = @(Select-Frames $grid 261000 126000)
+Check '감싸는 테두리 무시, 격자 6장' ($f.Count -eq 6)
+# A 계열 비율이 아니어도 같은 크기가 반복되면 도곽 (가로세로비 1.7)
+$wide = @(); foreach ($cc in 0..3) { $wide += (NewC 'block' (110000 * $cc) 0 (110000 * $cc + 100000) 58800 '틀') }
+$f = @(Select-Frames $wide 430000 58800)
+Check '반복되는 틀 4장' ($f.Count -eq 4)
+# 크기가 다른 도곽 섞임 (A1 하나 + 작은 것 3개)
+$mix = @((NewC 'block' 0 0 84100 59400), (NewC 'block' 85000 0 127000 29700), (NewC 'block' 128000 0 170000 29700), (NewC 'block' 171000 0 213000 29700))
+$f = @(Select-Frames $mix 213000 59400)
+Check '크기 다른 도곽 4장' ($f.Count -eq 4)
 Check '사각형 폴리선' (Test-RectCoords @(0,0, 10,0, 10,7, 0,7))
 Check '사다리꼴 아님' (-not (Test-RectCoords @(0,0, 10,0, 9,7, 0,7)))
 

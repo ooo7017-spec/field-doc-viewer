@@ -95,8 +95,32 @@ function Test-Inside($a, $b) {
 function Select-Frames($Candidates, [double]$ExtW, [double]$ExtH) {
   $all = @($Candidates | ForEach-Object {
       [pscustomobject]@{ Kind = $_.Kind; Name = $_.Name; MinX = [double]$_.MinX; MinY = [double]$_.MinY; MaxX = [double]$_.MaxX; MaxY = [double]$_.MaxY }
+    } | Where-Object { ($_.MaxX - $_.MinX) -gt 0 -and ($_.MaxY - $_.MinY) -gt 0 })
+  # 도곽 후보: A 계열 비율이거나, 같은 크기가 여러 번 반복되는 것
+  $groups = @{}
+  foreach ($c in $all) {
+    $w = $c.MaxX - $c.MinX; $h = $c.MaxY - $c.MinY
+    $key = ('{0}x{1}' -f [Math]::Round([Math]::Log($w) * 80), [Math]::Round([Math]::Log($h) * 80))   # 약 1.25% 단위로 크기 묶기
+    if (-not $groups.ContainsKey($key)) { $groups[$key] = New-Object 'System.Collections.Generic.List[object]' }
+    $groups[$key].Add($c)
+  }
+  $repeated = @{}
+  foreach ($k in $groups.Keys) {
+    # 같은 자리에 겹친 것(블록과 그 안의 사각형 등)은 한 번으로 센다
+    $spots = @($groups[$k] | ForEach-Object { '{0:F0},{1:F0}' -f ($_.MinX / 10), ($_.MinY / 10) } | Select-Object -Unique)
+    if ($spots.Count -ge 2) { foreach ($c in $groups[$k]) { $repeated[[System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($c)] = $true } }
+  }
+  $p = @($all | Where-Object {
+      (Test-PaperRatio ($_.MaxX - $_.MinX) ($_.MaxY - $_.MinY)) -or
+      ($repeated.ContainsKey([System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($_)) -and (Test-SheetRatio ($_.MaxX - $_.MinX) ($_.MaxY - $_.MinY)))
     })
-  $p = @($all | Where-Object { Test-PaperRatio ($_.MaxX - $_.MinX) ($_.MaxY - $_.MinY) })
+  if ($p.Count -eq 0) { return @() }
+  # 여러 장을 감싸는 큰 테두리는 도곽이 아니다
+  $p = @($p | Where-Object {
+      $outer = $_; $inside = 0
+      foreach ($o in $p) { if (-not [object]::ReferenceEquals($o, $outer) -and (Get-Area $o) -lt 0.6 * (Get-Area $outer) -and (Get-Area $o) -ge 0.03 * (Get-Area $outer) -and (Test-Inside $o $outer)) { $inside++ } }
+      $inside -lt 2
+    })
   if ($p.Count -eq 0) { return @() }
   $maxA = ($p | ForEach-Object { Get-Area $_ } | Measure-Object -Maximum).Maximum
   $k = @($p | Where-Object { (Get-Area $_) -ge 0.15 * $maxA })
@@ -119,8 +143,15 @@ function Select-Frames($Candidates, [double]$ExtW, [double]$ExtH) {
   $sum = ($keep | ForEach-Object { Get-Area $_ } | Measure-Object -Sum).Sum
   $ext = [Math]::Max($ExtW * $ExtH, 1e-9)
   if ($keep.Count -eq 1 -and $sum -lt 0.25 * $ext) { return @() }
-  if ($keep.Count -ge 2 -and $sum -lt 0.05 * $ext) { return @() }
+  if ($keep.Count -eq 2 -and $sum -lt 0.05 * $ext) { return @() }
   return @(Sort-Frames $keep)
+}
+
+# 도면 한 장으로 볼 만한 가로세로 비 (반복되는 틀일 때 쓰는 넓은 기준)
+function Test-SheetRatio([double]$W, [double]$H) {
+  if ($W -le 0 -or $H -le 0) { return $false }
+  $r = [Math]::Max($W, $H) / [Math]::Min($W, $H)
+  return ($r -ge 1.15 -and $r -le 2.2)
 }
 
 # 읽는 순서로 정렬: 위 줄부터, 같은 줄은 왼쪽부터
