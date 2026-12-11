@@ -22,7 +22,11 @@ if ($Status) {
   $running = @(Get-CimInstance Win32_Process -Filter "Name='powershell.exe'" | Where-Object { $_.CommandLine -like '*FieldDocConverter*watcher.ps1*' })
   if ($running.Count -gt 0) { Say '변환기: 실행 중 ✅' 'Green' } else { Say '변환기: 꺼져 있음 ❌  (1_설치.bat을 다시 실행하거나 PC를 다시 켜면 켜져요)' 'Red' }
   $log = Join-Path $Dst 'log.txt'
-  if (Test-Path $log) { Say "`n최근 기록:"; Get-Content -LiteralPath $log -Encoding UTF8 -Tail 30 } else { Say '아직 기록이 없어요.' }
+  if (Test-Path $log) {
+    Say "`n최근 기록:"; Get-Content -LiteralPath $log -Encoding UTF8 -Tail 30
+    Say "`n전체 기록을 메모장으로 열어요. 마지막 변환 부분을 복사해서 보내 주세요."
+    Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $log + '"')
+  } else { Say '아직 기록이 없어요.' }
   return
 }
 if ($Stop) { Stop-Watcher; Say '변환기를 껐어요. PC를 다시 켜면 다시 켜져요.' 'Yellow'; return }
