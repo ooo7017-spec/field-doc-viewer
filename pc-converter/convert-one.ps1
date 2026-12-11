@@ -97,6 +97,10 @@ try {
   Log '  도면 여는 중'
   $doc = Invoke-Com { $zw.Documents.Open($Dwg, $true) } 180
   Log '  도면 열림'
+  # 도면을 열 때 자동으로 실행되는 리습 명령이 입력을 기다리고 있으면 ZWCAD가 다른 요청에 답하지 않는다.
+  # 잠깐 기다렸다가 진행 중인 명령을 취소(Ctrl+C 두 번)한다.
+  Start-Sleep -Seconds 3
+  try { Log '  진행 중인 명령 취소'; Invoke-Com { $doc.SendCommand([string][char]3 + [char]3) } 30 | Out-Null; Start-Sleep -Seconds 1 } catch { Log "  명령 취소 실패(무시): $_" }
   Invoke-Com { $doc.SetVariable('BACKGROUNDPLOT', 0) } | Out-Null
 
   # ── 외부참조: 경로가 다른 PC 기준이면 이름으로 찾아 다시 연결 ──
@@ -109,7 +113,12 @@ try {
   Log '  외부참조 확인 중'
   $blocks = @(Invoke-Com { $doc.Blocks })
   Log "  블록 $($blocks.Count)개"
+  $bi = 0
   foreach ($b in $blocks) {
+    $bi++
+    $bn = ''; try { $bn = [string]$b.Name } catch {}
+    if ($bi % 25 -eq 1) { Log "  블록 확인 $bi/$($blocks.Count) ($bn)" }
+    if ($bn.StartsWith('*')) { continue }   # 모델·배치·이름 없는 블록은 외부참조가 아님
     $isX = $false; try { $isX = [bool]$b.IsXRef } catch {}
     if (-not $isX) { continue }
     $xp = ''; try { $xp = [string]$b.Path } catch {}
@@ -126,6 +135,7 @@ try {
     }
   }
   $result.missingXrefs = @($missing | Select-Object -Unique)
+  Log '  외부참조 확인 끝'
 
   # ── 글꼴: 없는 글꼴이 하나라도 있으면 모든 글꼴을 맑은 고딕으로 (원본은 저장 안 함) ──
   try {
