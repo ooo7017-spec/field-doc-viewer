@@ -102,7 +102,7 @@ void main() {
     expect(copy.pages.count, 2);
     final text = PdfTextExtractor(copy).extractText(startPageIndex: 1, endPageIndex: 1);
     expect(text, contains('경사로'));
-    expect(copy.pages[1].annotations.count, 1, reason: '핀은 스티커 메모 주석으로도 들어간다');
+    expect(copy.pages[1].annotations.count, 1, reason: '핀은 눌러서 내용을 볼 수 있는 주석으로도 들어간다');
     copy.dispose();
     await dir.delete(recursive: true);
   });

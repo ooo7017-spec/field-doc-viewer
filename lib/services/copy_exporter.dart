@@ -43,20 +43,28 @@ class CopyExporter {
           _drawPinMarker(g, size, pin);
         }
         g.restore();
-        // 핀 메모는 다른 PDF 프로그램에서도 눌러 볼 수 있는 "스티커 메모" 주석으로도 넣는다
+        // 핀 메모는 PC의 PDF 프로그램(Acrobat 등)에서도 핀 번호를 누르면 내용이 보이도록
+        // 동그라미 주석을 핀 자리에 정확히 겹치고, 주석 모양을 핀 그림(번호 포함)으로 넣는다.
+        // (스티커 메모 주석은 규격상 확대해도 크기가 그대로라 핀과 어긋나므로 동그라미 주석을 쓴다)
         for (final pin in pm.pins) {
           final v = Offset(pin.position.dx * size.width, pin.position.dy * size.height);
           final u = _visualToPage(v, page.rotation, size);
-          final box = size.width * 0.03;
-          page.annotations.add(PdfPopupAnnotation(
-            Rect.fromLTWH(u.dx + box * 0.6, u.dy - box * 1.6, box, box),
+          final d = _pinSize(size);
+          final annot = PdfEllipseAnnotation(
+            Rect.fromCenter(center: u, width: d, height: d),
             '[${pin.number}] ${pin.text}',
             author: '현장 문서',
             subject: '위치 메모 ${pin.number}',
             color: _c(pin.color),
-            icon: PdfPopupIcon.comment,
+            innerColor: _c(pin.color),
             modifiedDate: pin.createdAt,
-          ));
+            setAppearance: true,
+          );
+          annot.appearance.normal = PdfTemplate(d, d);
+          final tg = annot.appearance.normal.graphics!;
+          _applyRotation(tg, page, Size(d, d));
+          _drawPinShape(tg, Offset(d / 2, d / 2), d, pin);
+          page.annotations.add(annot);
         }
       }
       return Uint8List.fromList(await doc.save());
@@ -104,9 +112,15 @@ class CopyExporter {
     }
   }
 
+  static double _pinSize(Size size) => (size.width * 0.03).clamp(10.0, 40.0);
+
   static void _drawPinMarker(PdfGraphics g, Size size, PinNote pin) {
-    final d = (size.width * 0.03).clamp(10.0, 40.0);
     final c = Offset(pin.position.dx * size.width, pin.position.dy * size.height);
+    _drawPinShape(g, c, _pinSize(size), pin);
+  }
+
+  /// 번호가 적힌 동그라미. 페이지와 주석 모양에 같이 쓴다.
+  static void _drawPinShape(PdfGraphics g, Offset c, double d, PinNote pin) {
     final circle = Rect.fromCenter(center: c, width: d, height: d);
     g.drawEllipse(circle, pen: PdfPen(PdfColor(255, 255, 255), width: d * 0.1), brush: PdfSolidBrush(_c(pin.color)));
     final font = PdfTrueTypeFont(_fontBytes!, d * 0.55);
