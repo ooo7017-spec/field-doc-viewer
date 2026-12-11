@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:io';
 import 'dart:typed_data';
 
@@ -82,6 +83,25 @@ class NasService {
     try {
       await _dav.mkdirs(p.posix.dirname(remotePath));
       await _dav.put(remotePath, bytes);
+    } catch (e) {
+      throw NasException(describeError(e));
+    }
+  }
+
+  /// 작은 글자 파일 읽기 (없으면 null)
+  Future<String?> readText(String remotePath) async {
+    try {
+      return await _dav.getText(remotePath);
+    } catch (e) {
+      throw NasException(describeError(e));
+    }
+  }
+
+  Future<void> writeText(String remotePath, String text) => upload(remotePath, Uint8List.fromList(utf8.encode(text)));
+
+  Future<void> delete(String remotePath) async {
+    try {
+      await _dav.delete(remotePath);
     } catch (e) {
       throw NasException(describeError(e));
     }

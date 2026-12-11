@@ -165,6 +165,23 @@ class WebDavClient {
     _check(r, path);
   }
 
+  /// 작은 글자 파일 읽기. 없으면 null.
+  Future<String?> getText(String path) async {
+    final r = await _dio.getUri<List<int>>(uriFor(path), options: Options(responseType: ResponseType.bytes));
+    if (r.statusCode == 404) return null;
+    _check(r, path);
+    var text = utf8.decode(r.data ?? const [], allowMalformed: true);
+    if (text.startsWith('\uFEFF')) text = text.substring(1);
+    return text;
+  }
+
+  /// 파일 지우기. 없으면 그냥 넘어간다.
+  Future<void> delete(String path) async {
+    final r = await _dio.deleteUri(uriFor(path));
+    if (r.statusCode == 404) return;
+    _check(r, path);
+  }
+
   /// 폴더를 (없으면) 만든다. 중간 폴더도 차례로 만든다.
   Future<void> mkdirs(String dir) async {
     final segs = dir.split('/').where((s) => s.isNotEmpty).toList();

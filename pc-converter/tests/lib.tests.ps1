@@ -1,0 +1,56 @@
+# pwsh -File tests/lib.tests.ps1  (리눅스/윈도우 어디서나)
+$ErrorActionPreference = 'Stop'
+. "$PSScriptRoot/../lib.ps1"
+$fail = 0
+function Check($name, $cond) { if ($cond) { Write-Host "ok   $name" } else { Write-Host "FAIL $name"; $script:fail++ } }
+
+Check 'UNC 변환' ((ConvertTo-UncPath '\\nas' '/설계/A동 #1/도면.dwg') -eq '\\nas\설계\A동 #1\도면.dwg')
+Check 'DAV 되돌리기' ((ConvertTo-DavPath '\\nas' '\\nas\설계\A동\도면.pdf') -eq '/설계/A동/도면.pdf')
+$threw = $false; try { ConvertTo-UncPath '\\nas' '/설계/../x.dwg' } catch { $threw = $true }
+Check '상위폴더 경로 거부' $threw
+Check '안전한 이름' ((Get-SafeName 'Layout1: 평면/단면?') -eq 'Layout1_ 평면_단면_')
+
+Check 'A1 1/100' ((Find-PaperScale 84100 59400).N -eq 100)
+Check 'A3 1/50 세로' ((Find-PaperScale 14850 21000).Paper -eq 'A3')
+Check '맞는 축척 없음' ($null -eq (Find-PaperScale 12345 6789))
+
+$m = Select-Media @('ISO_A1_(841.00_x_594.00_MM)', 'ISO_full_bleed_A1_(841.00_x_594.00_MM)', 'ISO_full_bleed_A3_(420.00_x_297.00_MM)') 841 594 $true
+Check '용지: 무여백 A1 우선' ($m.Name -eq 'ISO_full_bleed_A1_(841.00_x_594.00_MM)' -and -not $m.Rotate)
+$m = Select-Media @('ISO_full_bleed_A1_(594.00_x_841.00_MM)') 841 594 $true
+Check '용지: 방향 다르면 회전' ($m.Rotate)
+Check '용지: 인치 이름' ([Math]::Round((Get-MediaSize 'ARCH_D_(36.00_x_24.00_Inches)').W) -eq 914)
+
+function NewC($k, $x1, $y1, $x2, $y2, $n = "") { [pscustomobject]@{ Kind = $k; Name = $n; MinX = $x1; MinY = $y1; MaxX = $x2; MaxY = $y2 } }
+# 모델에 A1 도곽 3장 (가로로 나란히, 두 번째 줄에 1장) + 안쪽 테두리 + 작은 사각형
+$c = @(
+  (NewC 'block' 0 0 84100 59400 '도곽'), (NewC 'rect' 1000 1000 83100 58400),
+  (NewC 'block' 90000 0 174100 59400 '도곽'),
+  (NewC 'block' 0 -70000 84100 -10600 '도곽'),
+  (NewC 'rect' 20000 20000 21414 21000)
+)
+$f = @(Select-Frames $c 174100 129400)
+Check '도곽 3장 찾기' ($f.Count -eq 3)
+Check '순서: 위줄 왼쪽부터' ($f[0].MinX -eq 0 -and $f[0].MinY -eq 0 -and $f[1].MinX -eq 90000 -and $f[2].MinY -eq -70000)
+# 블록과 사각형이 같은 자리에 겹치면 하나만
+$f = @(Select-Frames @((NewC 'block' 0 0 84100 59400), (NewC 'rect' 0 0 84100 59400)) 84100 59400)
+Check '겹친 후보 하나만' ($f.Count -eq 1)
+# 도면 한가운데 작은 √2 사각형 하나뿐이면 도곽 아님
+$f = @(Select-Frames @((NewC 'rect' 100 100 1514 1100)) 100000 100000)
+Check '엉뚱한 사각형 무시' ($f.Count -eq 0)
+Check '사각형 폴리선' (Test-RectCoords @(0,0, 10,0, 10,7, 0,7))
+Check '사다리꼴 아님' (-not (Test-RectCoords @(0,0, 10,0, 9,7, 0,7)))
+
+# 외부참조 찾기
+$root = Join-Path ([IO.Path]::GetTempPath()) ("xr" + [guid]::NewGuid().ToString('N'))
+New-Item -ItemType Directory -Path (Join-Path $root '공유/프로젝트/도면') -Force | Out-Null
+New-Item -ItemType Directory -Path (Join-Path $root '공유/프로젝트/공통') -Force | Out-Null
+Set-Content -LiteralPath (Join-Path $root '공유/프로젝트/공통/도곽.dwg') 'x'
+$dwgDir = Join-Path $root '공유/프로젝트/도면'
+$hit = Find-XrefFile 'Z:\옛날PC\양식\도곽.dwg' $dwgDir (Join-Path $root '공유')
+Check '외부참조: 다른 PC 경로여도 이름으로 찾기' ($hit -and $hit.EndsWith('도곽.dwg'))
+$hit = Find-XrefFile '../공통/도곽.dwg' $dwgDir (Join-Path $root '공유')
+Check '외부참조: 상대경로' ($hit -and $hit.EndsWith('도곽.dwg'))
+Check '외부참조: 없으면 null' ($null -eq (Find-XrefFile '없는파일.dwg' $dwgDir (Join-Path $root '공유')))
+Remove-Item -Recurse -Force $root
+
+if ($fail -gt 0) { Write-Host "$fail 실패"; exit 1 } else { Write-Host '모두 통과' }

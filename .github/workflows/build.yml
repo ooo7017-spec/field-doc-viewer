@@ -33,6 +33,19 @@ jobs:
       - name: 테스트
         run: flutter test
 
+      - name: 사무실 PC 변환기 테스트
+        shell: pwsh
+        run: ./pc-converter/tests/lib.tests.ps1
+
+      - name: 사무실 PC 변환기 묶음 만들기
+        run: python3 pc-converter/make_zip.py field-doc-pdf-converter.zip
+
+      - name: 변환기 묶음 올리기
+        uses: actions/upload-artifact@v4
+        with:
+          name: office-pc-pdf-converter
+          path: field-doc-pdf-converter.zip
+
       - name: 서명 키 준비
         env:
           ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}

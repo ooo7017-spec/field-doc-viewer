@@ -8,6 +8,7 @@ import 'package:path_provider/path_provider.dart';
 import '../models/file_item.dart';
 import '../services/app_state.dart';
 import '../services/nas_service.dart';
+import 'dwg_flow.dart';
 import 'text_viewer_screen.dart';
 import 'viewer_screen.dart';
 
@@ -43,7 +44,12 @@ class OpenHelper {
   ) async {
     var target = entry;
     String? notice;
-    if (!_viewable.contains(entry.kind)) {
+    if (entry.kind == DocKind.dwg) {
+      final pdf = await resolveDwg(context, nas, entry, siblings);
+      if (pdf == null) return;
+      target = pdf;
+      notice = '도면의 PDF(${target.name})를 보여드려요.';
+    } else if (!_viewable.contains(entry.kind)) {
       final base = p.basenameWithoutExtension(entry.name).toLowerCase();
       final pdf = siblings.where((e) =>
           !e.isDir &&
@@ -112,8 +118,6 @@ class OpenHelper {
   static Future<void> _explainUnsupported(BuildContext context, RemoteEntry e) {
     final label = kindLabel(e.kind);
     final msg = switch (e.kind) {
-      DocKind.dwg =>
-        '도면은 같은 폴더에 같은 이름의 PDF 출력본이 있으면 그걸 열어드려요.\n\n예: A-101.dwg 옆에 A-101.pdf\n\n사무실 캐드에서 PDF로 일괄 출력해 NAS에 함께 넣어 주세요.',
       DocKind.hwp || DocKind.excel || DocKind.ppt =>
         '$label 파일 직접 보기는 2단계에서 추가될 예정이에요.\n\n지금은 같은 폴더에 같은 이름의 PDF가 있으면 그걸 열어드려요.',
       _ => '이 형식은 아직 열 수 없어요.',

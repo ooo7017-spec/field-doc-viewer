@@ -61,3 +61,9 @@ GitHub 저장소 → Settings → Secrets and variables → Actions → **New re
 ## 그다음: 인증 도우미
 
 뷰어 옆 패널에서 인증(녹색건축·제로에너지·BF)을 고르고 키워드(예: 유효폭)를 검색하면, NAS에 둔 해설서·기준서 PDF에서 글자와 그림을 뽑아 화면 크기에 맞게 보여주고 원문 페이지로 이동. 자세한 내용은 기능 명세서 참고.
+
+## 도면(DWG) → PDF 자동 변환 (사무실 PC)
+
+앱에서 PDF가 없는 DWG를 누르면 [PDF로 변환]이 나온다. 앱은 NAS 공유 폴더의 `.현장문서_PDF요청` 폴더에 요청을 남기고,
+사무실 PC(ZWCAD 설치)의 변환기가 그 도면만 PDF로 만들어 같은 폴더에 저장한다. 설치 방법은 `pc-converter/설치안내.txt`.
+설치 묶음은 빌드 결과물 `office-pc-pdf-converter`에 들어 있다.
