@@ -66,10 +66,37 @@ try {
     foreach ($id in $ids) { try { $zw = New-Object -ComObject $id; $created = $true; break } catch { $lastErr = $_ } }
   }
   if (-not $zw) { throw "ZWCAD를 실행하지 못했어요. 이 PC에 ZWCAD가 설치되어 있는지 확인해 주세요. ($lastErr)" }
-  if ($created) { Invoke-Com { $zw.Visible = [bool]$Visible } | Out-Null }
   Log ("ZWCAD 연결 (" + $(if ($created) { '새로 실행' } else { '이미 실행 중' }) + ")")
 
+  # 도면을 열 때 뜨는 확인 창(글꼴 없음 등)을 자동으로 닫아 주는 감시를 따로 켠다
+  $zwPids = @(Get-Process -Name 'ZWCAD*' -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
+  $stopFlag = Join-Path $tmp 'stop.flag'
+  if ($zwPids.Count -gt 0) {
+    $watchArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + (Join-Path $Here 'dialog-watch.ps1') + '"'),
+      '-Pids', ($zwPids -join ','), '-LogFile', ('"' + $LogFile + '"'), '-StopFlag', ('"' + $stopFlag + '"'))
+    try { $watcherProc = Start-Process -FilePath 'powershell.exe' -ArgumentList $watchArgs -WindowStyle Hidden -PassThru } catch { Log "  확인 창 감시를 켜지 못했어요: $_" }
+  }
+
+  # 새로 켠 ZWCAD가 준비될 때까지 기다리기 (최대 2분)
+  Log '  ZWCAD 준비 기다리는 중'
+  $readyBy = (Get-Date).AddMinutes(2)
+  while ($true) {
+    try { $null = $zw.Documents.Count; break } catch { if ((Get-Date) -gt $readyBy) { throw "ZWCAD가 2분 동안 응답하지 않아요. ZWCAD 화면에 창이 떠 있는지 확인해 주세요. ($_)" }; Start-Sleep -Seconds 1 }
+  }
+  if ($created) { try { Invoke-Com { $zw.Visible = [bool]$Visible } 30 | Out-Null } catch { Log "  화면 표시 설정 실패: $_" } }
+
+  # 글꼴이 없어도 묻지 않고 대체 글꼴을 쓰게, 프록시 개체 알림은 끄기
+  try {
+    $cur = $zw.ActiveDocument
+    if ($cur) {
+      try { $fa = [string]$cur.GetVariable('FONTALT'); if ([string]::IsNullOrWhiteSpace($fa) -or $fa -eq '.') { $cur.SetVariable('FONTALT', 'txt.shx') } } catch {}
+      try { $cur.SetVariable('PROXYNOTICE', 0) } catch {}
+    }
+  } catch {}
+
+  Log '  도면 여는 중'
   $doc = Invoke-Com { $zw.Documents.Open($Dwg, $true) } 180
+  Log '  도면 열림'
   Invoke-Com { $doc.SetVariable('BACKGROUNDPLOT', 0) } | Out-Null
 
   # ── 외부참조: 경로가 다른 PC 기준이면 이름으로 찾아 다시 연결 ──
@@ -79,10 +106,14 @@ try {
     $stopAt = $NasRoot.TrimEnd('\') + '\' + $share
   }
   $missing = @()
-  foreach ($b in @(Invoke-Com { $doc.Blocks })) {
+  Log '  외부참조 확인 중'
+  $blocks = @(Invoke-Com { $doc.Blocks })
+  Log "  블록 $($blocks.Count)개"
+  foreach ($b in $blocks) {
     $isX = $false; try { $isX = [bool]$b.IsXRef } catch {}
     if (-not $isX) { continue }
     $xp = ''; try { $xp = [string]$b.Path } catch {}
+    Log "  외부참조: $xp"
     $found = Find-XrefFile $xp $dwgDir $stopAt
     if (-not $found) { $missing += (Split-Path -Leaf $xp); Log "  외부참조 못 찾음: $xp"; continue }
     $asWritten = $xp
@@ -97,6 +128,7 @@ try {
   $result.missingXrefs = @($missing | Select-Object -Unique)
 
   # ── PDF 출력 장치 ──
+  Log '  출력 장치 찾는 중'
   $modelLayout = Invoke-Com { $doc.ModelSpace.Layout }
   Invoke-Com { $modelLayout.RefreshPlotDeviceInfo() } | Out-Null
   $devices = @(Invoke-Com { $modelLayout.GetPlotDeviceNames() })
@@ -144,6 +176,7 @@ try {
     }
   } else {
     # 2) 모델의 도곽 찾기
+    Log '  모델에서 도곽 찾는 중'
     $cands = @()
     $ss = $null
     try {
@@ -182,6 +215,7 @@ try {
     $extW = [double]$emax[0] - [double]$emin[0]; $extH = [double]$emax[1] - [double]$emin[1]
     if ($extW -le 0 -or $extH -le 0 -or $extW -gt 1e12) { $extW = 1; $extH = 1 }
     $frames = @(Select-Frames $cands $extW $extH)
+    Log "  모델 개체 $n개 확인"
     Log "  도곽 후보 $($cands.Count)개 중 도곽 $($frames.Count)장"
     if ($frames.Count -gt 0) {
       $i = 0
@@ -241,6 +275,7 @@ try {
       }
       'whole' { Set-ExtentsFit $l $pg.Landscape }
     }
+    Log "  [$($pg.Label)] 출력 중 ($k/$($pages.Count))"
     try {
       Invoke-Com { $doc.Plot.PlotToFile($part, $device) } 300 | Out-Null
     } catch { Log "  [$($pg.Label)] 출력 오류: $_" }
@@ -287,9 +322,12 @@ try {
   $result.message = [string]$_.Exception.Message
   Log "  실패: $($_.Exception.Message)"
 } finally {
+  try { New-Item -ItemType File -Path (Join-Path $tmp 'stop.flag') -Force | Out-Null } catch {}
   if ($doc) { try { Invoke-Com { $doc.Close($false) } 30 | Out-Null } catch {} }
   if ($zw -and $created) { try { Invoke-Com { $zw.Quit() } 30 | Out-Null } catch {} }
   if ($zw) { try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($zw) } catch {} }
+  Start-Sleep -Seconds 2
+  if ($watcherProc -and -not $watcherProc.HasExited) { try { $watcherProc.Kill() } catch {} }
   Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
   $result.finished = (Get-Date -Format 'yyyy-MM-ddTHH:mm:ssK')
   if ($ResultFile) { try { Write-Json $ResultFile $result } catch { Log "결과 파일 쓰기 실패: $_" } }
