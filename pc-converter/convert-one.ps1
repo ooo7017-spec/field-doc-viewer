@@ -237,6 +237,18 @@ try {
     Log '  흑백 출력 스타일을 못 정해서 색 그대로 출력'
   }
 
+  # 도면의 UCS(사용자 좌표계)가 세계 좌표와 다르면 기록하고, 좌표 변환에 쓴다
+  try {
+    $uo = $doc.GetVariable('UCSORG'); $ux0 = $doc.GetVariable('UCSXDIR')
+    Log ("  UCS 원점 {0:N0},{1:N0} / X방향 {2:N2},{3:N2} / 세계좌표계={4}" -f [double]$uo[0], [double]$uo[1], [double]$ux0[0], [double]$ux0[1], $doc.GetVariable('WORLDUCS'))
+  } catch {}
+  function Convert-ToUcs([double]$x, [double]$y) {
+    try {
+      $r = $doc.Utility.TranslateCoordinates([double[]]@($x, $y, 0.0), 0, 1, 0)
+      return @([double]$r[0], [double]$r[1])
+    } catch { return @($x, $y) }
+  }
+
   function Set-PdfDevice($l) {
     Invoke-Com { $l.ConfigName = $device } | Out-Null
     Invoke-Com { $l.RefreshPlotDeviceInfo() } | Out-Null
@@ -337,6 +349,8 @@ try {
       Log ('  후보 크기: ' + ($sizes -join ', ') + ('  / 도면 범위 {0:N0} x {1:N0}' -f $extW, $extH))
       $frames = @(Select-Frames $cands.ToArray() $extW $extH)
       Log "  도곽 후보 $($cands.Count)개 중 도곽 $($frames.Count)장"
+      $fi = 0
+      foreach ($f in $frames) { $fi++; Log ("    도곽 {0}: {1} {2} / {3:N0},{4:N0} ~ {5:N0},{6:N0}" -f $fi, $f.Kind, $f.Name, $f.MinX, $f.MinY, $f.MaxX, $f.MaxY) }
     } catch {
       Log "  도곽 찾기 실패, 모델 전체로 출력: $($_.Exception.Message)"
       $frames = @()
@@ -385,7 +399,14 @@ try {
         if (-not $m) { $ps = $null; $m = Select-Media $medias 841 594 $land }
         if ($m) { Invoke-Com { $l.CanonicalMediaName = $m.Name } | Out-Null; Invoke-Com { $l.PlotRotation = $(if ($m.Rotate) { 1 } else { 0 }) } | Out-Null }
         Invoke-Com { $l.PaperUnits = 1 } | Out-Null   # mm
-        Invoke-Com { $l.SetWindowToPlot([double[]]@($f.MinX, $f.MinY), [double[]]@($f.MaxX, $f.MaxY)) } | Out-Null
+        # 창 좌표는 현재 UCS 기준으로 받으므로, 도곽 좌표(WCS)를 UCS로 바꿔 넣는다
+        $w1 = Convert-ToUcs $f.MinX $f.MinY; $w2 = Convert-ToUcs $f.MaxX $f.MaxY
+        $w3 = Convert-ToUcs $f.MinX $f.MaxY; $w4 = Convert-ToUcs $f.MaxX $f.MinY
+        $ux = @($w1[0], $w2[0], $w3[0], $w4[0]); $uy = @($w1[1], $w2[1], $w3[1], $w4[1])
+        $ll = [double[]]@(($ux | Measure-Object -Minimum).Minimum, ($uy | Measure-Object -Minimum).Minimum)
+        $ur = [double[]]@(($ux | Measure-Object -Maximum).Maximum, ($uy | Measure-Object -Maximum).Maximum)
+        Invoke-Com { $l.SetWindowToPlot($ll, $ur) } | Out-Null
+        Log ("  [$($pg.Label)] 창 {0:N0},{1:N0} ~ {2:N0},{3:N0}" -f $ll[0], $ll[1], $ur[0], $ur[1])
         Invoke-Com { $l.PlotType = 4 } | Out-Null     # 창(Window)
         if ($ps) {
           Invoke-Com { $l.UseStandardScale = $false } | Out-Null
