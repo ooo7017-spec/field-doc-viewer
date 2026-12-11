@@ -23,6 +23,13 @@ function Log([string]$m) {
   Write-Host $line
 }
 
+# 지금 하는 단계를 파일에 적어 둔다. 감시 프로그램이 한 단계가 너무 오래 걸리면 ZWCAD에 ESC를 보내 풀어 준다.
+$script:StepFile = $null
+function Set-Step([string]$name) {
+  if (-not $script:StepFile) { return }
+  try { Set-Content -LiteralPath $script:StepFile -Value $name -Encoding UTF8 } catch {}
+}
+
 # ZWCAD가 바쁠 때 COM 호출이 거절되면 잠시 뒤 다시 시도
 function Invoke-Com([scriptblock]$Block, [int]$Seconds = 90) {
   $deadline = (Get-Date).AddSeconds($Seconds)
@@ -71,9 +78,11 @@ try {
   # 도면을 열 때 뜨는 확인 창(글꼴 없음 등)을 자동으로 닫아 주는 감시를 따로 켠다
   $zwPids = @(Get-Process -Name 'ZWCAD*' -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
   $stopFlag = Join-Path $tmp 'stop.flag'
+  $script:StepFile = Join-Path $tmp 'step.txt'
+  Set-Step ''
   if ($zwPids.Count -gt 0) {
     $watchArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + (Join-Path $Here 'dialog-watch.ps1') + '"'),
-      '-Pids', ($zwPids -join ','), '-LogFile', ('"' + $LogFile + '"'), '-StopFlag', ('"' + $stopFlag + '"'))
+      '-Pids', ($zwPids -join ','), '-LogFile', ('"' + $LogFile + '"'), '-StopFlag', ('"' + $stopFlag + '"'), '-StepFile', ('"' + $script:StepFile + '"'))
     try { $watcherProc = Start-Process -FilePath 'powershell.exe' -ArgumentList $watchArgs -WindowStyle Hidden -PassThru } catch { Log "  확인 창 감시를 켜지 못했어요: $_" }
   }
 
@@ -101,8 +110,32 @@ try {
   try { $doc.SetVariable('BACKGROUNDPLOT', 0) } catch {}
   # 도면을 열 때 자동으로 실행되는 리습 명령이 입력을 기다리고 있으면 ZWCAD가 다른 요청에 답하지 않는다.
   # 잠깐 기다렸다가 진행 중인 명령을 취소(Ctrl+C 두 번)한다.
+  # 새로 켠 ZWCAD는 리습이 늦게 뜨기도 해서, 쉬는 상태가 될 때까지 ESC를 보내며 기다린다.
+  function Test-ZwIdle {
+    try { return [bool]$zw.GetZcadState().IsQuiescent } catch {}
+    try { return [bool]$zw.GetAcadState().IsQuiescent } catch {}
+    return $null
+  }
+  function Wait-ZwIdle([string]$why, [int]$sec = 30) {
+    $t0 = Get-Date
+    try { $doc.Activate() } catch {}
+    while (((Get-Date) - $t0).TotalSeconds -lt $sec) {
+      $q = Test-ZwIdle
+      if ($q -eq $true) { return }
+      if ($null -eq $q) {
+        # 상태를 못 읽는 버전: 명령 취소만 한 번 보내고 넘어간다
+        try { $doc.SendCommand([string][char]27 + [char]27) } catch {}
+        Start-Sleep -Milliseconds 500
+        return
+      }
+      try { $doc.SendCommand([string][char]27 + [char]27) } catch {}
+      Start-Sleep -Milliseconds 700
+    }
+    Log "  ($why) ZWCAD가 ${sec}초 동안 바빠요. 그대로 진행"
+  }
   Start-Sleep -Seconds 3
   try { Log '  진행 중인 명령 취소'; Invoke-Com { $doc.SendCommand([string][char]3 + [char]3) } 30 | Out-Null; Start-Sleep -Seconds 1 } catch { Log "  명령 취소 실패(무시): $_" }
+  Wait-ZwIdle '도면 연 뒤' 20
   Invoke-Com { $doc.SetVariable('BACKGROUNDPLOT', 0) } | Out-Null
 
   # ── 외부참조: 경로가 다른 PC 기준이면 이름으로 찾아 다시 연결 ──
@@ -182,11 +215,14 @@ try {
     $ss = $null
     try {
       # 솔리드 해치(무늬 이름 SOLID)와 SOLID 면만 필터로 한 번에 고르고, 하나씩 검사하지 않는다
+      Wait-ZwIdle '채움 고르기 전' 20
+      Set-Step '꽉 찬 채움 고르기'
       $ss = $doc.SelectionSets.Add('FDVH' + (Get-Random))
       $codes = [int16[]]@(-4, -4, 0, 2, -4, 0, -4)
       $vals = [object[]]@('<OR', '<AND', 'HATCH', 'SOLID', 'AND>', 'SOLID', 'OR>')
       $ss.Select(5, $missingArg, $missingArg, $codes, $vals)
       $cnt = [int]$ss.Count
+      Set-Step ''
       Log "  꽉 찬 채움 ${cnt}개"
       # 잠긴 레이어의 개체는 색을 못 바꾸므로 잠금을 풀어 둔다 (원본은 저장하지 않음)
       if ($cnt -gt 0) {
@@ -414,10 +450,13 @@ try {
 
       # ── 1) 블록: 이름별로 한 번만 크기를 재고, 도곽이 될 수 있는 크기인 것만 범위를 계산 ──
       function Get-Sel([int16[]]$codes, [object[]]$vals) {
+        Set-Step '도곽 후보 고르기'
         $ss = $doc.SelectionSets.Add('FDV' + (Get-Random))
-        try { $ss.Select(5, $missingArg, $missingArg, $codes, $vals) } catch { try { $ss.Delete() } catch {}; throw }
+        try { $ss.Select(5, $missingArg, $missingArg, $codes, $vals) } catch { Set-Step ''; try { $ss.Delete() } catch {}; throw }
+        Set-Step ''
         return ,$ss
       }
+      Wait-ZwIdle '도곽 찾기 전' 20
       function Add-InsertCand($e, [string]$bn) {
         $mn = $null; $mx = $null
         $e.GetBoundingBox([ref]$mn, [ref]$mx)
