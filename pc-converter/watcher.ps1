@@ -85,7 +85,11 @@ while ($true) {
     $queues = @()
     foreach ($s in $shares) {
       $q = $Nas + '\' + $s + '\' + $QueueName
-      if (Test-Path -LiteralPath $q) { $queues += $q }
+      if (Test-Path -LiteralPath $q) {
+        $queues += $q
+        # 윈도우 탐색기에서 안 보이게 숨김 표시 (NAS 설정에 따라 안 될 수도 있음)
+        try { $it = Get-Item -LiteralPath $q -Force; if (-not ($it.Attributes -band [IO.FileAttributes]::Hidden)) { $it.Attributes = $it.Attributes -bor [IO.FileAttributes]::Hidden } } catch {}
+      }
     }
     if (((Get-Date) - $beatAt).TotalSeconds -ge 60) {
       foreach ($q in $queues) {
