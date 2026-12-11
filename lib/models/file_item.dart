@@ -13,6 +13,14 @@ DocKind kindOf(String name) {
     case '.webp':
       return DocKind.image;
     case '.txt':
+    case '.csv':
+    case '.log':
+    case '.md':
+    case '.ini':
+    case '.json':
+    case '.xml':
+    case '.lsp':
+    case '.scr':
       return DocKind.text;
     case '.dwg':
     case '.dxf':
@@ -22,7 +30,6 @@ DocKind kindOf(String name) {
       return DocKind.hwp;
     case '.xls':
     case '.xlsx':
-    case '.csv':
       return DocKind.excel;
     case '.ppt':
     case '.pptx':

@@ -73,6 +73,8 @@ void main() {
     expect(kindOf('사진.JPG'), DocKind.image);
     expect(kindOf('계산서.pdf'), DocKind.pdf);
     expect(kindOf('메모.TXT'), DocKind.text);
+    expect(kindOf('면적표.csv'), DocKind.text);
+    expect(kindOf('도구.LSP'), DocKind.text);
   });
 
   test('TXT: UTF-8과 한글 윈도우(CP949) 모두 읽기', () {

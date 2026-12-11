@@ -80,7 +80,7 @@ class OpenHelper {
   static Future<void> pickFromDevice(BuildContext context) async {
     final picked = await FilePicker.pickFiles(
       type: FileType.custom,
-      allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'txt'],
+      allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'txt', 'csv', 'log', 'md', 'ini', 'json', 'xml', 'lsp', 'scr'],
     );
     if (picked.isEmpty || !context.mounted) return;
     final f = picked.first;

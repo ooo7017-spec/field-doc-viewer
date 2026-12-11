@@ -179,29 +179,37 @@ try {
     $hn = 0
     $ss = $null
     try {
+      # 솔리드 해치(무늬 이름 SOLID)와 SOLID 면만 필터로 한 번에 고르고, 하나씩 검사하지 않는다
       $ss = $doc.SelectionSets.Add('FDVH' + (Get-Random))
-      $ss.Select(5, $missingArg, $missingArg, [int16[]]@(0), [object[]]@('HATCH,SOLID'))
+      $codes = [int16[]]@(-4, -4, 0, 2, -4, 0, -4)
+      $vals = [object[]]@('<OR', '<AND', 'HATCH', 'SOLID', 'AND>', 'SOLID', 'OR>')
+      $ss.Select(5, $missingArg, $missingArg, $codes, $vals)
       $cnt = [int]$ss.Count
+      Log "  꽉 찬 채움 ${cnt}개"
       for ($i = 0; $i -lt $cnt; $i++) {
-        if ($i -gt 0 -and $i % 500 -eq 0) { Log "  해치 $i/$cnt" }
-        try { $h = $ss.Item($i); if (Test-FullFill $h) { $h.color = 254; $hn++ } } catch {}
+        if ($i -gt 0 -and $i % 1000 -eq 0) { Log "  채움 $i/$cnt" }
+        try { $ss.Item($i).color = 254; $hn++ } catch {}
       }
-    } catch { Log "  해치 찾기 실패(건너뜀): $($_.Exception.Message)" }
+    } catch { Log "  채움 찾기 실패(건너뜀): $($_.Exception.Message)" }
     finally { if ($ss) { try { $ss.Delete() } catch {} } }
-    # 블록 안에 들어 있는 해치 (문, 기호 등)
+    # 블록 안 채움까지 바꾸는 건 오래 걸려서 설정(hatchInBlocks)을 켰을 때만
+    $inBlocks = $false
+    try { if ($c -and $c.hatchInBlocks) { $inBlocks = $true } } catch {}
     $seen = 0
-    foreach ($b in $blocks) {
-      if ($seen -gt 30000) { Log '  블록 안 개체가 너무 많아 일부만 바꿨어요'; break }
-      try {
-        $bn = [string]$b.Name
-        $up = $bn.ToUpper()
-        if ($up.StartsWith('*MODEL_SPACE') -or $up.StartsWith('*PAPER_SPACE') -or $up.StartsWith('*D')) { continue }
-        if ([bool]$b.IsXRef -or [bool]$b.IsLayout) { continue }
-        foreach ($e in $b) {
-          $seen++
-          try { if (Test-FullFill $e) { $e.color = 254; $hn++ } } catch {}
-        }
-      } catch {}
+    if ($inBlocks) {
+      foreach ($b in $blocks) {
+        if ($seen -gt 30000) { Log '  블록 안 개체가 너무 많아 일부만 바꿨어요'; break }
+        try {
+          $bn = [string]$b.Name
+          $up = $bn.ToUpper()
+          if ($up.StartsWith('*MODEL_SPACE') -or $up.StartsWith('*PAPER_SPACE') -or $up.StartsWith('*D')) { continue }
+          if ([bool]$b.IsXRef -or [bool]$b.IsLayout) { continue }
+          foreach ($e in $b) {
+            $seen++
+            try { if (Test-FullFill $e) { $e.color = 254; $hn++ } } catch {}
+          }
+        } catch {}
+      }
     }
     Log "  꽉 찬 채움 ${hn}개를 옅은 회색으로 (무늬 해치는 그대로)"
   }
