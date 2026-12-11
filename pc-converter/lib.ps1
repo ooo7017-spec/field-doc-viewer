@@ -84,82 +84,119 @@ function Select-Media([string[]]$Medias, [double]$L, [double]$S, [bool]$Landscap
 
 function Get-Area($c) { return ($c.MaxX - $c.MinX) * ($c.MaxY - $c.MinY) }
 
-# a가 b 안에 들어 있는지 (b 크기의 1% 여유)
-function Test-Inside($a, $b) {
-  $tx = ($b.MaxX - $b.MinX) * 0.01; $ty = ($b.MaxY - $b.MinY) * 0.01
-  return ($a.MinX -ge $b.MinX - $tx -and $a.MaxX -le $b.MaxX + $tx -and $a.MinY -ge $b.MinY - $ty -and $a.MaxY -le $b.MaxY + $ty)
+# 도곽 고르기는 후보가 수천 개일 수 있어 C#으로 계산한다 (빠르고, PowerShell 버전 차이 없음)
+if (-not ('FdvFrames' -as [type])) {
+Add-Type -TypeDefinition @'
+using System;
+using System.Collections.Generic;
+public static class FdvFrames {
+  static double[] X1, Y1, X2, Y2;
+  static double W(int i) { return X2[i] - X1[i]; }
+  static double H(int i) { return Y2[i] - Y1[i]; }
+  static double A(int i) { return W(i) * H(i); }
+  static double Ratio(int i) { return Math.Max(W(i), H(i)) / Math.Min(W(i), H(i)); }
+  static bool Paper(int i) { double r = Ratio(i); return r >= 1.33 && r <= 1.52; }
+  static bool Sheet(int i) { double r = Ratio(i); return r >= 1.15 && r <= 2.2; }
+  // a가 b 안에 (b 크기의 1% 여유)
+  static bool Inside(int a, int b) {
+    double tx = W(b) * 0.01, ty = H(b) * 0.01;
+    return X1[a] >= X1[b] - tx && X2[a] <= X2[b] + tx && Y1[a] >= Y1[b] - ty && Y2[a] <= Y2[b] + ty;
+  }
+  public static int[] Select(double[] x1, double[] y1, double[] x2, double[] y2, double extW, double extH) {
+    X1 = x1; Y1 = y1; X2 = x2; Y2 = y2;
+    int n = x1.Length;
+    var valid = new List<int>();
+    for (int i = 0; i < n; i++) {
+      if (W(i) > 0 && H(i) > 0 && !double.IsNaN(A(i)) && !double.IsInfinity(A(i))) valid.Add(i);
+    }
+    // 같은 크기끼리 묶기 (약 1.25% 단위). 서로 다른 자리에 2번 이상 나오면 "반복되는 틀"
+    var groups = new Dictionary<string, List<int>>();
+    foreach (int i in valid) {
+      string key = Math.Round(Math.Log(W(i)) * 80) + "x" + Math.Round(Math.Log(H(i)) * 80);
+      List<int> g;
+      if (!groups.TryGetValue(key, out g)) { g = new List<int>(); groups[key] = g; }
+      g.Add(i);
+    }
+    var repeated = new HashSet<int>();
+    foreach (var g in groups.Values) {
+      var spots = new HashSet<string>();
+      foreach (int i in g) spots.Add(Math.Round(X1[i] / 10) + "," + Math.Round(Y1[i] / 10));
+      if (spots.Count >= 2) foreach (int i in g) repeated.Add(i);
+    }
+    var p = new List<int>();
+    foreach (int i in valid) if (Paper(i) || (repeated.Contains(i) && Sheet(i))) p.Add(i);
+    if (p.Count == 0) return new int[0];
+    // 여러 장을 감싸는 큰 테두리는 뺀다
+    var q = new List<int>();
+    foreach (int o in p) {
+      int inside = 0;
+      foreach (int c in p) {
+        if (c == o) continue;
+        double ac = A(c), ao = A(o);
+        if (ac < 0.6 * ao && ac >= 0.03 * ao && Inside(c, o)) { inside++; if (inside >= 2) break; }
+      }
+      if (inside < 2) q.Add(o);
+    }
+    if (q.Count == 0) return new int[0];
+    double maxA = 0;
+    foreach (int i in q) maxA = Math.Max(maxA, A(i));
+    var k = new List<int>();
+    foreach (int i in q) if (A(i) >= 0.15 * maxA) k.Add(i);
+    // 다른 후보 안에 들어 있는 것(안쪽 테두리, 표제란)은 빼고, 같은 자리 겹침은 하나만
+    var keep = new List<int>();
+    for (int ii = 0; ii < k.Count; ii++) {
+      int c = k[ii]; bool drop = false;
+      for (int jj = 0; jj < k.Count; jj++) {
+        if (ii == jj) continue;
+        int d = k[jj];
+        if (Inside(c, d)) {
+          bool same = Inside(d, c);
+          if (!same || jj < ii) { drop = true; break; }
+        }
+      }
+      if (!drop) keep.Add(c);
+    }
+    if (keep.Count == 0) return new int[0];
+    // 엉뚱한 것을 도곽으로 착각하지 않게: 도곽들이 도면 범위의 상당 부분을 덮어야 한다
+    double sum = 0;
+    foreach (int i in keep) sum += A(i);
+    double ext = Math.Max(extW * extH, 1e-9);
+    if (keep.Count == 1 && sum < 0.25 * ext) return new int[0];
+    if (keep.Count >= 2 && sum < 0.10 * ext) return new int[0];
+    // 읽는 순서: 위 줄부터, 같은 줄은 왼쪽부터
+    double avgH = 0;
+    foreach (int i in keep) avgH += H(i);
+    avgH /= keep.Count;
+    keep.Sort(delegate(int a, int b) {
+      double ra = -Math.Round(((Y1[a] + Y2[a]) / 2) / (avgH * 0.5));
+      double rb = -Math.Round(((Y1[b] + Y2[b]) / 2) / (avgH * 0.5));
+      if (ra != rb) return ra.CompareTo(rb);
+      return X1[a].CompareTo(X1[b]);
+    });
+    return keep.ToArray();
+  }
+}
+'@
 }
 
 # 도곽 후보(블록·사각형) 중에서 실제 도곽 고르기. 못 찾으면 빈 목록.
-# 후보: @{ Kind='block'|'rect'; Name; MinX; MinY; MaxX; MaxY }
+# 후보: Kind, Name, MinX, MinY, MaxX, MaxY 를 가진 개체
 function Select-Frames($Candidates, [double]$ExtW, [double]$ExtH) {
-  $all = @($Candidates | ForEach-Object {
-      [pscustomobject]@{ Kind = $_.Kind; Name = $_.Name; MinX = [double]$_.MinX; MinY = [double]$_.MinY; MaxX = [double]$_.MaxX; MaxY = [double]$_.MaxY }
-    } | Where-Object { ($_.MaxX - $_.MinX) -gt 0 -and ($_.MaxY - $_.MinY) -gt 0 })
-  # 도곽 후보: A 계열 비율이거나, 같은 크기가 여러 번 반복되는 것
-  $groups = @{}
-  foreach ($c in $all) {
-    $w = $c.MaxX - $c.MinX; $h = $c.MaxY - $c.MinY
-    $key = ('{0}x{1}' -f [Math]::Round([Math]::Log($w) * 80), [Math]::Round([Math]::Log($h) * 80))   # 약 1.25% 단위로 크기 묶기
-    if (-not $groups.ContainsKey($key)) { $groups[$key] = New-Object 'System.Collections.Generic.List[object]' }
-    $groups[$key].Add($c)
+  $list = @($Candidates)
+  if ($list.Count -eq 0) { return @() }
+  $x1 = New-Object 'double[]' $list.Count; $y1 = New-Object 'double[]' $list.Count
+  $x2 = New-Object 'double[]' $list.Count; $y2 = New-Object 'double[]' $list.Count
+  for ($i = 0; $i -lt $list.Count; $i++) {
+    $x1[$i] = [double]$list[$i].MinX; $y1[$i] = [double]$list[$i].MinY
+    $x2[$i] = [double]$list[$i].MaxX; $y2[$i] = [double]$list[$i].MaxY
   }
-  $repeated = @{}
-  foreach ($k in $groups.Keys) {
-    # 같은 자리에 겹친 것(블록과 그 안의 사각형 등)은 한 번으로 센다
-    $spots = @($groups[$k] | ForEach-Object { '{0:F0},{1:F0}' -f ($_.MinX / 10), ($_.MinY / 10) } | Select-Object -Unique)
-    if ($spots.Count -ge 2) { foreach ($c in $groups[$k]) { $repeated[[System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($c)] = $true } }
+  $idx = [FdvFrames]::Select($x1, $y1, $x2, $y2, $ExtW, $ExtH)
+  $out = @()
+  foreach ($i in $idx) {
+    $c = $list[$i]
+    $out += [pscustomobject]@{ Kind = $c.Kind; Name = $c.Name; MinX = $x1[$i]; MinY = $y1[$i]; MaxX = $x2[$i]; MaxY = $y2[$i] }
   }
-  $p = @($all | Where-Object {
-      (Test-PaperRatio ($_.MaxX - $_.MinX) ($_.MaxY - $_.MinY)) -or
-      ($repeated.ContainsKey([System.Runtime.CompilerServices.RuntimeHelpers]::GetHashCode($_)) -and (Test-SheetRatio ($_.MaxX - $_.MinX) ($_.MaxY - $_.MinY)))
-    })
-  if ($p.Count -eq 0) { return @() }
-  # 여러 장을 감싸는 큰 테두리는 도곽이 아니다
-  $p = @($p | Where-Object {
-      $outer = $_; $inside = 0
-      foreach ($o in $p) { if (-not [object]::ReferenceEquals($o, $outer) -and (Get-Area $o) -lt 0.6 * (Get-Area $outer) -and (Get-Area $o) -ge 0.03 * (Get-Area $outer) -and (Test-Inside $o $outer)) { $inside++ } }
-      $inside -lt 2
-    })
-  if ($p.Count -eq 0) { return @() }
-  $maxA = ($p | ForEach-Object { Get-Area $_ } | Measure-Object -Maximum).Maximum
-  $k = @($p | Where-Object { (Get-Area $_) -ge 0.15 * $maxA })
-  # 다른 후보 안에 들어 있는 것(안쪽 테두리, 표제란 등)은 뺀다. 같은 자리 겹침은 하나만 남긴다.
-  $keep = @()
-  for ($i = 0; $i -lt $k.Count; $i++) {
-    $c = $k[$i]; $drop = $false
-    for ($j = 0; $j -lt $k.Count; $j++) {
-      if ($i -eq $j) { continue }
-      $d = $k[$j]
-      if (Test-Inside $c $d) {
-        $same = (Test-Inside $d $c)
-        if (-not $same -or $j -lt $i) { $drop = $true; break }
-      }
-    }
-    if (-not $drop) { $keep += $c }
-  }
-  if ($keep.Count -eq 0) { return @() }
-  # 엉뚱한 사각형 하나를 도곽으로 착각하지 않도록: 여러 장이거나, 도면 범위의 상당 부분을 덮어야 한다
-  $sum = ($keep | ForEach-Object { Get-Area $_ } | Measure-Object -Sum).Sum
-  $ext = [Math]::Max($ExtW * $ExtH, 1e-9)
-  if ($keep.Count -eq 1 -and $sum -lt 0.25 * $ext) { return @() }
-  if ($keep.Count -eq 2 -and $sum -lt 0.05 * $ext) { return @() }
-  return @(Sort-Frames $keep)
-}
-
-# 도면 한 장으로 볼 만한 가로세로 비 (반복되는 틀일 때 쓰는 넓은 기준)
-function Test-SheetRatio([double]$W, [double]$H) {
-  if ($W -le 0 -or $H -le 0) { return $false }
-  $r = [Math]::Max($W, $H) / [Math]::Min($W, $H)
-  return ($r -ge 1.15 -and $r -le 2.2)
-}
-
-# 읽는 순서로 정렬: 위 줄부터, 같은 줄은 왼쪽부터
-function Sort-Frames($Frames) {
-  $f = @($Frames)
-  if ($f.Count -le 1) { return $f }
-  $h = ($f | ForEach-Object { $_.MaxY - $_.MinY } | Measure-Object -Average).Average
-  return @($f | Sort-Object @{ Expression = { -[Math]::Round((($_.MinY + $_.MaxY) / 2) / ($h * 0.5)) } }, @{ Expression = { $_.MinX } })
+  return $out
 }
 
 # 사각형 폴리선인지 (꼭짓점 4개가 상자 네 모서리)

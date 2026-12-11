@@ -50,6 +50,19 @@ Check '반복되는 틀 4장' ($f.Count -eq 4)
 $mix = @((NewC 'block' 0 0 84100 59400), (NewC 'block' 85000 0 127000 29700), (NewC 'block' 128000 0 170000 29700), (NewC 'block' 171000 0 213000 29700))
 $f = @(Select-Frames $mix 213000 59400)
 Check '크기 다른 도곽 4장' ($f.Count -eq 4)
+# 실제 도면 비슷하게: 3열 x 8줄 도곽(76,000 x 50,000) + 작은 반복 개체 2,000개
+$real = New-Object 'System.Collections.Generic.List[object]'
+foreach ($r in 0..7) { foreach ($cc in 0..2) { if (-not ($r -eq 0 -and $cc -gt 0)) { $real.Add((NewC 'rect' (77000 * $cc) (-51000 * $r) (77000 * $cc + 76000) (-51000 * $r + 50000))) } } }
+$rnd = New-Object Random 1
+for ($i = 0; $i -lt 2000; $i++) { $x = $rnd.Next(0, 220000); $y = $rnd.Next(-400000, 40000); $real.Add((NewC 'block' $x $y ($x + 2160) ($y + 720) '창호')) }
+$sw = [Diagnostics.Stopwatch]::StartNew()
+$f = @(Select-Frames $real.ToArray() 230000 410000)
+Check "격자 도곽 22장 ($($f.Count)장, $($sw.ElapsedMilliseconds)ms)" ($f.Count -eq 22 -and $sw.ElapsedMilliseconds -lt 5000)
+Check '첫 장은 맨 위 왼쪽' ($f[0].MinX -eq 0 -and $f[0].MinY -eq 0)
+Check '두 번째 줄 왼쪽부터' ($f[1].MinY -eq -51000 -and $f[1].MinX -eq 0 -and $f[2].MinX -eq 77000)
+# 도곽 없이 작은 반복 개체만 있으면 도곽으로 착각하지 않는다
+$f = @(Select-Frames @($real | Where-Object { $_.Kind -eq 'block' }) 230000 410000)
+Check '작은 반복 개체는 도곽 아님' ($f.Count -eq 0)
 Check '사각형 폴리선' (Test-RectCoords @(0,0, 10,0, 10,7, 0,7))
 Check '사다리꼴 아님' (-not (Test-RectCoords @(0,0, 10,0, 9,7, 0,7)))
 

@@ -160,6 +160,42 @@ try {
     }
   } catch { Log "  글꼴 확인 중 오류(무시): $_" }
 
+  # ── 해치·채움은 옅은 회색(254번)으로: 선과 구분되게. 원본은 저장 안 함 ──
+  $missingArg = [Reflection.Missing]::Value
+  $hatchLight = $true
+  try { $cfgFile = Join-Path $Here 'config.json'; if (Test-Path $cfgFile) { $c = Get-Content $cfgFile -Raw -Encoding UTF8 | ConvertFrom-Json; if ($c.hatchLight -eq $false) { $hatchLight = $false } } } catch {}
+  if ($hatchLight) {
+    Log '  해치를 옅은 회색으로 바꾸는 중'
+    $hn = 0
+    $ss = $null
+    try {
+      $ss = $doc.SelectionSets.Add('FDVH' + (Get-Random))
+      $ss.Select(5, $missingArg, $missingArg, [int16[]]@(0), [object[]]@('HATCH,SOLID'))
+      $cnt = [int]$ss.Count
+      for ($i = 0; $i -lt $cnt; $i++) {
+        if ($i -gt 0 -and $i % 500 -eq 0) { Log "  해치 $i/$cnt" }
+        try { $ss.Item($i).color = 254; $hn++ } catch {}
+      }
+    } catch { Log "  해치 찾기 실패(건너뜀): $($_.Exception.Message)" }
+    finally { if ($ss) { try { $ss.Delete() } catch {} } }
+    # 블록 안에 들어 있는 해치 (문, 기호 등)
+    $seen = 0
+    foreach ($b in $blocks) {
+      if ($seen -gt 30000) { Log '  블록 안 개체가 너무 많아 일부만 바꿨어요'; break }
+      try {
+        $bn = [string]$b.Name
+        $up = $bn.ToUpper()
+        if ($up.StartsWith('*MODEL_SPACE') -or $up.StartsWith('*PAPER_SPACE') -or $up.StartsWith('*D')) { continue }
+        if ([bool]$b.IsXRef -or [bool]$b.IsLayout) { continue }
+        foreach ($e in $b) {
+          $seen++
+          try { $on = [string]$e.ObjectName; if ($on -eq 'AcDbHatch' -or $on -eq 'AcDbSolid') { $e.color = 254; $hn++ } } catch {}
+        }
+      } catch {}
+    }
+    Log "  해치 ${hn}개를 옅은 회색으로"
+  }
+
   # ── PDF 출력 장치 ──
   Log '  출력 장치 찾는 중'
   $modelLayout = Invoke-Com { $doc.ModelSpace.Layout }
@@ -289,7 +325,7 @@ try {
       # 기록용: 자주 나오는 크기
       $sizes = @($cands | Group-Object { '{0:N0} x {1:N0}' -f ($_.MaxX - $_.MinX), ($_.MaxY - $_.MinY) } | Sort-Object Count -Descending | Select-Object -First 5 | ForEach-Object { "$($_.Name) ($($_.Count))" })
       Log ('  후보 크기: ' + ($sizes -join ', ') + ('  / 도면 범위 {0:N0} x {1:N0}' -f $extW, $extH))
-      $frames = @(Select-Frames @($cands) $extW $extH)
+      $frames = @(Select-Frames $cands.ToArray() $extW $extH)
       Log "  도곽 후보 $($cands.Count)개 중 도곽 $($frames.Count)장"
     } catch {
       Log "  도곽 찾기 실패, 모델 전체로 출력: $($_.Exception.Message)"
