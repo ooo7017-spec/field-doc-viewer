@@ -47,7 +47,7 @@ function Get-ZwProgIds {
   return $ids
 }
 
-$result = [ordered]@{ status = 'error'; message = ''; pdfs = @(); pages = 0; missingXrefs = @(); finished = '' }
+$result = [ordered]@{ status = 'error'; message = ''; pdfs = @(); pages = 0; missingXrefs = @(); fontsReplaced = @(); finished = '' }
 $zw = $null; $created = $false; $doc = $null
 $tmp = Join-Path ([IO.Path]::GetTempPath()) ('fdv_' + [guid]::NewGuid().ToString('N'))
 New-Item -ItemType Directory -Path $tmp -Force | Out-Null
@@ -126,6 +126,29 @@ try {
     }
   }
   $result.missingXrefs = @($missing | Select-Object -Unique)
+
+  # ── 글꼴: 없는 글꼴이 하나라도 있으면 모든 글꼴을 맑은 고딕으로 (원본은 저장 안 함) ──
+  try {
+    $dirs = @($dwgDir, (Join-Path $env:WINDIR 'Fonts'), (Join-Path $env:LOCALAPPDATA 'Microsoft\Windows\Fonts'))
+    try { $dirs += @(([string]$zw.Preferences.Files.SupportPath) -split ';') } catch {}
+    try { $zwDir = [string]$zw.Path; $dirs += @($zwDir, (Join-Path $zwDir 'Fonts'), (Join-Path $zwDir 'FONTS')) } catch {}
+    $styles = @(Invoke-Com { $doc.TextStyles })
+    $missingFonts = @()
+    foreach ($st in $styles) {
+      foreach ($ff in @([string]$st.fontFile, [string]$st.BigFontFile)) {
+        if (-not (Test-FontAvailable $ff $dirs)) { $missingFonts += (Split-Path -Leaf $ff) }
+      }
+    }
+    $missingFonts = @($missingFonts | Select-Object -Unique)
+    if ($missingFonts.Count -gt 0) {
+      Log ('  없는 글꼴: ' + ($missingFonts -join ', ') + ' → 모든 글꼴을 맑은 고딕으로 바꿔 출력')
+      foreach ($st in $styles) {
+        try { $st.fontFile = 'malgun.ttf'; try { $st.BigFontFile = '' } catch {} } catch { Log "  글꼴 바꾸기 실패($($st.Name)): $_" }
+      }
+      try { Invoke-Com { $doc.Regen(1) } 120 | Out-Null } catch {}
+      $result.fontsReplaced = $missingFonts
+    }
+  } catch { Log "  글꼴 확인 중 오류(무시): $_" }
 
   # ── PDF 출력 장치 ──
   Log '  출력 장치 찾는 중'
@@ -314,6 +337,7 @@ try {
   $result.pdfs = @($outs | ForEach-Object { if ($NasRoot) { ConvertTo-DavPath $NasRoot $_ } else { $_ } })
   $result.status = 'ok'
   $msg = "$($parts.Count)페이지 PDF를 만들었어요."
+  if ($result.fontsReplaced) { $msg += ' 이 PC에 없는 글꼴(' + ($result.fontsReplaced -join ', ') + ')이 있어서 글꼴을 맑은 고딕으로 바꿔 만들었어요.' }
   if ($result.missingXrefs.Count -gt 0) { $msg += ' 외부참조 ' + ($result.missingXrefs -join ', ') + '를 못 찾아서 그 부분은 빠졌어요.' }
   $result.message = $msg
   Log "  완료: $($outs -join ', ') ($($parts.Count)페이지)"

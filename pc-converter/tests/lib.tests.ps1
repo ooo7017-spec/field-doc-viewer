@@ -51,6 +51,11 @@ Check '외부참조: 다른 PC 경로여도 이름으로 찾기' ($hit -and $hit
 $hit = Find-XrefFile '../공통/도곽.dwg' $dwgDir (Join-Path $root '공유')
 Check '외부참조: 상대경로' ($hit -and $hit.EndsWith('도곽.dwg'))
 Check '외부참조: 없으면 null' ($null -eq (Find-XrefFile '없는파일.dwg' $dwgDir (Join-Path $root '공유')))
+Set-Content -LiteralPath (Join-Path $dwgDir 'whgtxt.shx') 'x'
+Check '글꼴: 도면 폴더에 있음' (Test-FontAvailable 'whgtxt.shx' @($dwgDir))
+Check '글꼴: 확장자 없이 적힌 이름' (Test-FontAvailable 'whgtxt' @('', $dwgDir))
+Check '글꼴: 없음' (-not (Test-FontAvailable 'hgtxt.shx' @($dwgDir)))
+Check '글꼴: 빈 이름은 문제없음' (Test-FontAvailable '' @())
 Remove-Item -Recurse -Force $root
 
 if ($fail -gt 0) { Write-Host "$fail 실패"; exit 1 } else { Write-Host '모두 통과' }

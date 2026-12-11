@@ -173,3 +173,17 @@ function Write-Json([string]$Path, $Object) {
   $json = $Object | ConvertTo-Json -Depth 5
   [IO.File]::WriteAllText($Path, $json, (New-Object Text.UTF8Encoding $false))
 }
+
+# 글꼴 파일이 이 PC에 있는지 (ZWCAD 지원 폴더, 윈도우 글꼴 폴더, 도면 폴더)
+function Test-FontAvailable([string]$File, [string[]]$SearchDirs) {
+  if ([string]::IsNullOrWhiteSpace($File)) { return $true }
+  $name = Split-Path -Leaf $File.Trim()
+  if ([IO.Path]::IsPathRooted($File) -and (Test-Path -LiteralPath $File)) { return $true }
+  $cands = @($name)
+  if (-not [IO.Path]::GetExtension($name)) { $cands += ($name + '.shx'); $cands += ($name + '.ttf') }
+  foreach ($d in $SearchDirs) {
+    if ([string]::IsNullOrWhiteSpace($d)) { continue }
+    foreach ($c in $cands) { if (Test-Path -LiteralPath (Join-Path $d $c)) { return $true } }
+  }
+  return $false
+}
