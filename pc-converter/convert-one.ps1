@@ -208,55 +208,63 @@ try {
       $pages += @{ Label = [string]$l.Name; Layout = $l; Kind = 'layout' }
     }
   } else {
-    # 2) 모델의 도곽 찾기
+    # 2) 모델의 도곽 찾기 (실패해도 모델 전체 한 장으로 넘어간다)
     Log '  모델에서 도곽 찾는 중'
-    $cands = New-Object 'System.Collections.Generic.List[object]'
-    $ss = $null; $ents = $null; $total = 0
+    $frames = @(); $extW = 1; $extH = 1
     try {
-      # 컬렉션을 돌려주는 호출은 PowerShell이 풀어 버리지 않게 바로 받는다
-      $ss = $doc.SelectionSets.Add('FDV' + (Get-Random))
+      $cands = New-Object 'System.Collections.Generic.List[object]'
       $missingArg = [Reflection.Missing]::Value
-      $ss.Select(5, $missingArg, $missingArg, [int16[]]@(0, 410), [object[]]@('INSERT,LWPOLYLINE', 'Model'))
-      $ents = $ss; $total = [int]$ss.Count
-      Log "  선택 필터로 블록·폴리선 $total개"
-    } catch {
-      Log "  선택 필터를 못 써서 모델 전체를 훑어요 ($_)"
-      if ($ss) { try { $ss.Delete() } catch {}; $ss = $null }
-      $ents = $doc.ModelSpace
-      try { $total = [int]$ents.Count } catch {}
-      Log "  모델 개체 $total개"
-    }
-    $n = 0
-    foreach ($e in $ents) {
-      $n++
-      if ($n % 1000 -eq 0) { Log "  도곽 찾는 중 $n/$total" }
-      if ($n -gt 60000) { Log '  개체가 너무 많아 6만 개까지만 봤어요'; break }
-      try {
-        $on = [string]$e.ObjectName
-        if ($on -eq 'AcDbBlockReference') {
-          $mn = $null; $mx = $null
-          $e.GetBoundingBox([ref]$mn, [ref]$mx)
-          $cands.Add([pscustomobject]@{ Kind = 'block'; Name = [string]$e.Name; MinX = $mn[0]; MinY = $mn[1]; MaxX = $mx[0]; MaxY = $mx[1] })
-        } elseif ($on -eq 'AcDbPolyline') {
-          if (-not [bool]$e.Closed) { continue }
-          $co = [double[]]$e.Coordinates
-          if ($co.Count -eq 10 -and $co[0] -eq $co[8] -and $co[1] -eq $co[9]) { $co = $co[0..7] }
-          if (Test-RectCoords $co) {
-            $xs = @($co[0], $co[2], $co[4], $co[6]); $ys = @($co[1], $co[3], $co[5], $co[7])
-            $cands.Add([pscustomobject]@{ Kind = 'rect'; Name = ''
-              MinX = ($xs | Measure-Object -Minimum).Minimum; MaxX = ($xs | Measure-Object -Maximum).Maximum
-              MinY = ($ys | Measure-Object -Minimum).Minimum; MaxY = ($ys | Measure-Object -Maximum).Maximum })
+      # 선택 세트를 개체 종류별로 따로 만든다. 사각형은 꼭짓점 4개짜리 폴리선만 (속도)
+      $passes = @(
+        @{ Name = '블록'; Codes = [int16[]]@(0, 410); Values = [object[]]@('INSERT', 'Model') },
+        @{ Name = '사각형'; Codes = [int16[]]@(0, 410, 90); Values = [object[]]@('LWPOLYLINE', 'Model', [int]4) }
+      )
+      foreach ($pass in $passes) {
+        $ss = $null
+        try {
+          $ss = $doc.SelectionSets.Add('FDV' + (Get-Random))
+          $ss.Select(5, $missingArg, $missingArg, $pass.Codes, $pass.Values)
+          $total = [int]$ss.Count
+          Log "  $($pass.Name) 후보 ${total}개 확인 중"
+          for ($i = 0; $i -lt $total; $i++) {
+            if ($i -gt 0 -and $i % 1000 -eq 0) { Log "  $($pass.Name) 확인 $i/$total" }
+            try {
+              $e = $ss.Item($i)
+              if ($pass.Name -eq '블록') {
+                $bn = [string]$e.Name
+                if ($bn.StartsWith('*')) { continue }    # 이름 없는 블록(치수 등)은 도곽이 아님
+                $mn = $null; $mx = $null
+                $e.GetBoundingBox([ref]$mn, [ref]$mx)
+                $cands.Add([pscustomobject]@{ Kind = 'block'; Name = $bn; MinX = [double]$mn[0]; MinY = [double]$mn[1]; MaxX = [double]$mx[0]; MaxY = [double]$mx[1] })
+              } else {
+                if (-not [bool]$e.Closed) { continue }
+                $co = [double[]]$e.Coordinates
+                if (Test-RectCoords $co) {
+                  $xs = @($co[0], $co[2], $co[4], $co[6]); $ys = @($co[1], $co[3], $co[5], $co[7])
+                  $cands.Add([pscustomobject]@{ Kind = 'rect'; Name = ''
+                      MinX = ($xs | Measure-Object -Minimum).Minimum; MaxX = ($xs | Measure-Object -Maximum).Maximum
+                      MinY = ($ys | Measure-Object -Minimum).Minimum; MaxY = ($ys | Measure-Object -Maximum).Maximum })
+                }
+              }
+            } catch {}
           }
+        } catch {
+          Log "  $($pass.Name) 찾기 실패(건너뜀): $($_.Exception.Message)"
+        } finally {
+          if ($ss) { try { $ss.Delete() } catch {} }
         }
+      }
+      try {
+        $emin = $doc.GetVariable('EXTMIN'); $emax = $doc.GetVariable('EXTMAX')
+        $extW = [double]$emax[0] - [double]$emin[0]; $extH = [double]$emax[1] - [double]$emin[1]
       } catch {}
+      if ($extW -le 0 -or $extH -le 0 -or $extW -gt 1e12) { $extW = 1; $extH = 1 }
+      $frames = @(Select-Frames @($cands) $extW $extH)
+      Log "  도곽 후보 $($cands.Count)개 중 도곽 $($frames.Count)장"
+    } catch {
+      Log "  도곽 찾기 실패, 모델 전체로 출력: $($_.Exception.Message)"
+      $frames = @()
     }
-    if ($ss) { try { $ss.Delete() } catch {} }
-    $emin = Invoke-Com { $doc.GetVariable('EXTMIN') }; $emax = Invoke-Com { $doc.GetVariable('EXTMAX') }
-    $extW = [double]$emax[0] - [double]$emin[0]; $extH = [double]$emax[1] - [double]$emin[1]
-    if ($extW -le 0 -or $extH -le 0 -or $extW -gt 1e12) { $extW = 1; $extH = 1 }
-    $frames = @(Select-Frames @($cands) $extW $extH)
-    Log "  모델 개체 $n개 확인"
-    Log "  도곽 후보 $($cands.Count)개 중 도곽 $($frames.Count)장"
     if ($frames.Count -gt 0) {
       $i = 0
       foreach ($f in $frames) { $i++; $pages += @{ Label = ('{0:D2}' -f $i); Layout = $modelLayout; Kind = 'frame'; Frame = $f } }
@@ -274,6 +282,7 @@ try {
     $l = $pg.Layout
     $part = Join-Path $tmp ('p{0:D3}.pdf' -f $k)
     Invoke-Com { $doc.ActiveLayout = $l } | Out-Null
+    try {
     switch ($pg.Kind) {
       'layout' {
         $origMedia = [string](Invoke-Com { $l.CanonicalMediaName })
@@ -315,6 +324,7 @@ try {
       }
       'whole' { Set-ExtentsFit $l $pg.Landscape }
     }
+    } catch { Log "  [$($pg.Label)] 출력 설정 오류(건너뜀): $($_.Exception.Message)"; continue }
     Log "  [$($pg.Label)] 출력 중 ($k/$($pages.Count))"
     try {
       Invoke-Com { $doc.Plot.PlotToFile($part, $device) } 300 | Out-Null
@@ -325,6 +335,16 @@ try {
       try { Invoke-Com { $doc.Plot.PlotToFile($part, $device) } 300 | Out-Null } catch { Log "  다시 출력 오류: $_" }
     }
     if (Test-Path -LiteralPath $part) { $parts += @{ Path = $part; Label = $pg.Label } }
+  }
+  if ($parts.Count -eq 0 -and $pages.Count -gt 0 -and $pages[0].Kind -eq 'frame') {
+    Log '  도곽별 출력이 안 돼서 모델 전체를 한 장으로 다시 출력'
+    $part = Join-Path $tmp 'whole.pdf'
+    try {
+      Invoke-Com { $doc.ActiveLayout = $modelLayout } | Out-Null
+      Set-ExtentsFit $modelLayout ($extW -ge $extH)
+      Invoke-Com { $doc.Plot.PlotToFile($part, $device) } 300 | Out-Null
+    } catch { Log "  전체 출력 오류: $_" }
+    if (Test-Path -LiteralPath $part) { $parts += @{ Path = $part; Label = '전체' } }
   }
   if ($parts.Count -eq 0) { throw 'ZWCAD가 PDF를 만들지 못했어요. 이 PC에서 도면을 열어 PDF 출력이 되는지 확인해 주세요.' }
 
