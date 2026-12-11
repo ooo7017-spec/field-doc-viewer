@@ -160,12 +160,22 @@ try {
     }
   } catch { Log "  글꼴 확인 중 오류(무시): $_" }
 
-  # ── 해치·채움은 옅은 회색(254번)으로: 선과 구분되게. 원본은 저장 안 함 ──
+  # ── 꽉 찬 채움(솔리드 해치·그라데이션·SOLID)만 옅은 회색(254번)으로: 선을 덮지 않게. 무늬 해치는 그대로. 원본은 저장 안 함 ──
+  function Test-FullFill($e) {
+    try {
+      $on = [string]$e.ObjectName
+      if ($on -eq 'AcDbSolid') { return $true }
+      if ($on -ne 'AcDbHatch') { return $false }
+      if (([string]$e.PatternName).ToUpper() -eq 'SOLID') { return $true }
+      try { if ([int]$e.HatchObjectType -eq 1) { return $true } } catch {}   # 그라데이션
+    } catch {}
+    return $false
+  }
   $missingArg = [Reflection.Missing]::Value
   $hatchLight = $true
   try { $cfgFile = Join-Path $Here 'config.json'; if (Test-Path $cfgFile) { $c = Get-Content $cfgFile -Raw -Encoding UTF8 | ConvertFrom-Json; if ($c.hatchLight -eq $false) { $hatchLight = $false } } } catch {}
   if ($hatchLight) {
-    Log '  해치를 옅은 회색으로 바꾸는 중'
+    Log '  꽉 찬 채움을 옅은 회색으로 바꾸는 중'
     $hn = 0
     $ss = $null
     try {
@@ -174,7 +184,7 @@ try {
       $cnt = [int]$ss.Count
       for ($i = 0; $i -lt $cnt; $i++) {
         if ($i -gt 0 -and $i % 500 -eq 0) { Log "  해치 $i/$cnt" }
-        try { $ss.Item($i).color = 254; $hn++ } catch {}
+        try { $h = $ss.Item($i); if (Test-FullFill $h) { $h.color = 254; $hn++ } } catch {}
       }
     } catch { Log "  해치 찾기 실패(건너뜀): $($_.Exception.Message)" }
     finally { if ($ss) { try { $ss.Delete() } catch {} } }
@@ -189,11 +199,11 @@ try {
         if ([bool]$b.IsXRef -or [bool]$b.IsLayout) { continue }
         foreach ($e in $b) {
           $seen++
-          try { $on = [string]$e.ObjectName; if ($on -eq 'AcDbHatch' -or $on -eq 'AcDbSolid') { $e.color = 254; $hn++ } } catch {}
+          try { if (Test-FullFill $e) { $e.color = 254; $hn++ } } catch {}
         }
       } catch {}
     }
-    Log "  해치 ${hn}개를 옅은 회색으로"
+    Log "  꽉 찬 채움 ${hn}개를 옅은 회색으로 (무늬 해치는 그대로)"
   }
 
   # ── PDF 출력 장치 ──
