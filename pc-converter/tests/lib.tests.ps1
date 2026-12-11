@@ -102,6 +102,10 @@ $cxp = $bb[0] / 2; $cyp = $bb[1] / 2
 $o2 = Get-ProbeOffset @($bb[0], $bb[1], ($cxp - 50), ($cyp - 25), ($cxp + 50), ($cyp + 25)) 50000 30000 10000 5000 (50000 - $o.DX) (30000 - $o.DY)
 Check '보정: 다시 재면 같은 값' ([Math]::Abs($o2.DX - $o.DX) -lt 0.5 -and [Math]::Abs($o2.DY - $o.DY) -lt 0.5)
 Check '보정: 찍힌 게 없으면 null' ($null -eq (Get-ProbeOffset @(2383.9, 1683.8) 0 0 1 1 0 0))
+Check '표준 크기로 결정됐음 표시' ([FdvFrames]::LastExact)
+$null = @(Select-Frames $wide 430000 58800)
+Check '반복 틀은 표준 크기 아님 표시' (-not [FdvFrames]::LastExact)
+Check '와일드카드 글자 막기' ((Get-WildcardEscaped 'A-1#*') -eq 'A`-1`#`*')
 Check '사각형 폴리선' (Test-RectCoords @(0,0, 10,0, 10,7, 0,7))
 Check '사다리꼴 아님' (-not (Test-RectCoords @(0,0, 10,0, 9,7, 0,7)))
 

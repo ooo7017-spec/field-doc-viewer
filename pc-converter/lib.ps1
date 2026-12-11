@@ -112,8 +112,11 @@ public static class FdvFrames {
         if (Math.Abs(L / n - PL[p]) <= PL[p] * 0.012 && Math.Abs(S / n - PS[p]) <= PS[p] * 0.012) return true;
     return false;
   }
+  // 마지막 Select가 '표준 용지 크기와 딱 맞는 도곽'으로 결정됐는지
+  public static bool LastExact;
   public static int[] Select(double[] x1, double[] y1, double[] x2, double[] y2, double extW, double extH) {
     X1 = x1; Y1 = y1; X2 = x2; Y2 = y2;
+    LastExact = false;
     int n = x1.Length;
     var valid = new List<int>();
     for (int i = 0; i < n; i++) {
@@ -128,7 +131,7 @@ public static class FdvFrames {
       var ek = new List<int>();
       foreach (int i in exact) if (A(i) >= 0.15 * mx) ek.Add(i);
       int[] r = Finish(ek, extW, extH);
-      if (r.Length > 0) return r;
+      if (r.Length > 0) { LastExact = true; return r; }
     }
     // 같은 크기끼리 묶기 (약 1.25% 단위). 서로 다른 자리에 2번 이상 나오면 "반복되는 틀"
     var groups = new Dictionary<string, List<int>>();
@@ -439,4 +442,11 @@ function Get-ProbeOffset([double[]]$BBox, [double]$ProbeCX, [double]$ProbeCY, [d
   $px = ($BBox[2] + $BBox[4]) / 2 - $pw / 2
   $py = ($BBox[3] + $BBox[5]) / 2 - $ph / 2
   return @{ DX = $ProbeCX - $WinCX - $px * $s; DY = $ProbeCY - $WinCY - $py * $s; Scale = $s }
+}
+
+# 선택 필터의 블록 이름에서 와일드카드 글자를 그대로 쓰게 막기
+function Get-WildcardEscaped([string]$Name) {
+  $sb = New-Object Text.StringBuilder
+  foreach ($ch in $Name.ToCharArray()) { if ('#@.*?~[]-,`'.IndexOf($ch) -ge 0) { [void]$sb.Append('`') }; [void]$sb.Append($ch) }
+  return $sb.ToString()
 }

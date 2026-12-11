@@ -402,43 +402,111 @@ try {
     try {
       $cands = New-Object 'System.Collections.Generic.List[object]'
       $missingArg = [Reflection.Missing]::Value
-      # 선택 세트를 개체 종류별로 따로 만든다. 사각형은 꼭짓점 4개짜리 폴리선만 (속도)
+      try {
+        $emin = $doc.GetVariable('EXTMIN'); $emax = $doc.GetVariable('EXTMAX')
+        $extW = [double]$emax[0] - [double]$emin[0]; $extH = [double]$emax[1] - [double]$emin[1]
+      } catch {}
+      if ($extW -le 0 -or $extH -le 0 -or $extW -gt 1e12) { $extW = 1; $extH = 1 }
+      # 도곽은 도면 범위의 5%보다 작을 수 없다 (작은 블록은 범위를 계산하지 않는다 → 빠름)
+      $thr = 0.05 * [Math]::Max($extW, $extH)
+      if ($extW -le 1) { $thr = 0 }
+      $sw = [Diagnostics.Stopwatch]::StartNew()
+
+      # ── 1) 블록: 이름별로 한 번만 크기를 재고, 도곽이 될 수 있는 크기인 것만 범위를 계산 ──
+      function Get-Sel([int16[]]$codes, [object[]]$vals) {
+        $ss = $doc.SelectionSets.Add('FDV' + (Get-Random))
+        try { $ss.Select(5, $missingArg, $missingArg, $codes, $vals) } catch { try { $ss.Delete() } catch {}; throw }
+        return ,$ss
+      }
+      function Add-InsertCand($e, [string]$bn) {
+        $mn = $null; $mx = $null
+        $e.GetBoundingBox([ref]$mn, [ref]$mx)
+        $cands.Add([pscustomobject]@{ Kind = 'block'; Name = $bn; MinX = [double]$mn[0]; MinY = [double]$mn[1]; MaxX = [double]$mx[0]; MaxY = [double]$mx[1] })
+      }
+      $names = New-Object 'System.Collections.Generic.List[string]'
+      foreach ($b in $blocks) {
+        try {
+          $bn = [string]$b.Name
+          if ($bn.StartsWith('*')) { continue }
+          if ([bool]$b.IsLayout) { continue }
+          $names.Add($bn)
+        } catch {}
+      }
+      Log "  블록 종류 $($names.Count)개 확인 중"
+      $nIns = 0; $nBox = 0; $nSkip = 0
+      foreach ($bn in $names) {
+        $ss = $null
+        try {
+          $ss = Get-Sel ([int16[]]@(0, 410, 2)) ([object[]]@('INSERT', 'Model', (Get-WildcardEscaped $bn)))
+          $cnt = [int]$ss.Count
+          if ($cnt -eq 0) { continue }
+          $nIns += $cnt
+          # 첫 번째 것으로 블록 자체 크기(축척 1 기준) 알아내기
+          $e0 = $ss.Item(0)
+          $mn = $null; $mx = $null
+          $e0.GetBoundingBox([ref]$mn, [ref]$mx)
+          $sc = [Math]::Max([Math]::Abs([double]$e0.XScaleFactor), [Math]::Abs([double]$e0.YScaleFactor))
+          if ($sc -le 0) { $sc = 1 }
+          $defL = [Math]::Max([double]$mx[0] - [double]$mn[0], [double]$mx[1] - [double]$mn[1]) / $sc
+          $cands.Add([pscustomobject]@{ Kind = 'block'; Name = $bn; MinX = [double]$mn[0]; MinY = [double]$mn[1]; MaxX = [double]$mx[0]; MaxY = [double]$mx[1] }); $nBox++
+          if ($cnt -eq 1) { continue }
+          $need = if ($defL -gt 0) { $thr / $defL } else { 0 }
+          if ($need -le 1.0001) {
+            for ($i = 1; $i -lt $cnt; $i++) { try { Add-InsertCand $ss.Item($i) $bn; $nBox++ } catch {} }
+          } else {
+            # 작은 블록: 도곽 크기가 될 만큼 크게 넣은 것만 필터로 골라서 본다
+            $ss2 = $null
+            try {
+              $ss2 = Get-Sel ([int16[]]@(0, 410, 2, -4, -4, 41, -4, 41, -4)) ([object[]]@('INSERT', 'Model', (Get-WildcardEscaped $bn), '<OR', '>=', [double]$need, '<=', [double](-$need), 'OR>'))
+              $c2 = [int]$ss2.Count
+              for ($i = 0; $i -lt $c2; $i++) { try { Add-InsertCand $ss2.Item($i) $bn; $nBox++ } catch {} }
+              $nSkip += ($cnt - $c2)
+            } catch {
+              # 필터가 안 되면 하나씩 축척만 읽어 본다
+              for ($i = 1; $i -lt $cnt; $i++) {
+                try { $e = $ss.Item($i); if ([Math]::Abs([double]$e.XScaleFactor) -ge $need -or [Math]::Abs([double]$e.YScaleFactor) -ge $need) { Add-InsertCand $e $bn; $nBox++ } else { $nSkip++ } } catch {}
+              }
+            } finally { if ($ss2) { try { $ss2.Delete() } catch {} } }
+          }
+        } catch {
+        } finally { if ($ss) { try { $ss.Delete() } catch {} } }
+      }
+      Log ("  블록 {0}개 중 {1}개만 범위 계산 (작아서 건너뜀 {2}개, {3:0.0}초)" -f $nIns, $nBox, $nSkip, $sw.Elapsed.TotalSeconds)
+
+      # 블록에서 표준 용지 크기 도곽을 찾았으면 사각형은 볼 필요 없음
+      $blockFrames = @(Select-Frames $cands.ToArray() $extW $extH)
+      $skipRects = ($blockFrames.Count -gt 0 -and [FdvFrames]::LastExact)
+      if ($skipRects) { Log "  블록에서 표준 크기 도곽 $($blockFrames.Count)장을 찾아 사각형 확인은 건너뜀" }
+
+      # ── 2) 사각형 폴리선 ──
       $passes = @(
-        @{ Name = '블록'; Codes = [int16[]]@(0, 410); Values = [object[]]@('INSERT', 'Model') },
         @{ Name = '사각형'; Codes = [int16[]]@(0, 410, -4, 90, 90, -4); Values = [object[]]@('LWPOLYLINE', 'Model', '<OR', [int]4, [int]5, 'OR>') },
         @{ Name = '폴리선'; Codes = [int16[]]@(0, 410); Values = [object[]]@('LWPOLYLINE', 'Model'); OnlyIfEmpty = '사각형' }
       )
       $passCounts = @{}
       foreach ($pass in $passes) {
+        if ($skipRects) { break }
         # '사각형' 필터가 안 먹는 ZWCAD 버전이면 폴리선 전체를 직접 본다
         if ($pass.OnlyIfEmpty -and $passCounts[$pass.OnlyIfEmpty] -gt 0) { continue }
         $before = $cands.Count
-        $ss = $null
+        $ss = $null; $total = 0
+        $sw.Restart()
         try {
-          $ss = $doc.SelectionSets.Add('FDV' + (Get-Random))
-          $ss.Select(5, $missingArg, $missingArg, $pass.Codes, $pass.Values)
+          $ss = Get-Sel $pass.Codes $pass.Values
           $total = [int]$ss.Count
           Log "  $($pass.Name) 후보 ${total}개 확인 중"
           for ($i = 0; $i -lt $total; $i++) {
             if ($i -gt 0 -and $i % 1000 -eq 0) { Log "  $($pass.Name) 확인 $i/$total" }
             try {
-              $e = $ss.Item($i)
-              if ($pass.Name -eq '블록') {
-                $bn = [string]$e.Name
-                if ($bn.StartsWith('*')) { continue }    # 이름 없는 블록(치수 등)은 도곽이 아님
-                $mn = $null; $mx = $null
-                $e.GetBoundingBox([ref]$mn, [ref]$mx)
-                $cands.Add([pscustomobject]@{ Kind = 'block'; Name = $bn; MinX = [double]$mn[0]; MinY = [double]$mn[1]; MaxX = [double]$mx[0]; MaxY = [double]$mx[1] })
-              } else {
-                $co = [double[]]$e.Coordinates
-                if ($co.Count -eq 10 -and [Math]::Abs($co[0] - $co[8]) -lt 1e-6 -and [Math]::Abs($co[1] - $co[9]) -lt 1e-6) { $co = $co[0..7] }
-                elseif (-not [bool]$e.Closed) { continue }
-                if (Test-RectCoords $co) {
-                  $xs = @($co[0], $co[2], $co[4], $co[6]); $ys = @($co[1], $co[3], $co[5], $co[7])
-                  $cands.Add([pscustomobject]@{ Kind = 'rect'; Name = ''
-                      MinX = ($xs | Measure-Object -Minimum).Minimum; MaxX = ($xs | Measure-Object -Maximum).Maximum
-                      MinY = ($ys | Measure-Object -Minimum).Minimum; MaxY = ($ys | Measure-Object -Maximum).Maximum })
-                }
+              $co = [double[]]$ss.Item($i).Coordinates
+              if ($co.Count -eq 10 -and [Math]::Abs($co[0] - $co[8]) -lt 1e-6 -and [Math]::Abs($co[1] - $co[9]) -lt 1e-6) { $co = $co[0..7] }
+              elseif ($co.Count -ne 8) { continue }
+              if (Test-RectCoords $co) {
+                $xs = @($co[0], $co[2], $co[4], $co[6]); $ys = @($co[1], $co[3], $co[5], $co[7])
+                $mnx = ($xs | Measure-Object -Minimum).Minimum; $mxx = ($xs | Measure-Object -Maximum).Maximum
+                $mny = ($ys | Measure-Object -Minimum).Minimum; $mxy = ($ys | Measure-Object -Maximum).Maximum
+                if ([Math]::Max($mxx - $mnx, $mxy - $mny) -lt $thr) { continue }
+                $cands.Add([pscustomobject]@{ Kind = 'rect'; Name = ''; MinX = $mnx; MaxX = $mxx; MinY = $mny; MaxY = $mxy })
               }
             } catch {}
           }
@@ -448,14 +516,8 @@ try {
           if ($ss) { try { $ss.Delete() } catch {} }
         }
         $passCounts[$pass.Name] = $total
-        Log "  $($pass.Name)에서 도곽 후보 $($cands.Count - $before)개"
-        $total = 0
+        Log ("  {0}에서 도곽 후보 {1}개 ({2:0.0}초)" -f $pass.Name, ($cands.Count - $before), $sw.Elapsed.TotalSeconds)
       }
-      try {
-        $emin = $doc.GetVariable('EXTMIN'); $emax = $doc.GetVariable('EXTMAX')
-        $extW = [double]$emax[0] - [double]$emin[0]; $extH = [double]$emax[1] - [double]$emin[1]
-      } catch {}
-      if ($extW -le 0 -or $extH -le 0 -or $extW -gt 1e12) { $extW = 1; $extH = 1 }
       # 기록용: 자주 나오는 크기
       $sizes = @($cands | Group-Object { '{0:N0} x {1:N0}' -f ($_.MaxX - $_.MinX), ($_.MaxY - $_.MinY) } | Sort-Object Count -Descending | Select-Object -First 5 | ForEach-Object { "$($_.Name) ($($_.Count))" })
       Log ('  후보 크기: ' + ($sizes -join ', ') + ('  / 도면 범위 {0:N0} x {1:N0}' -f $extW, $extH))
