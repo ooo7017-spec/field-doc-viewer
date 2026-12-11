@@ -210,35 +210,42 @@ try {
   } else {
     # 2) 모델의 도곽 찾기
     Log '  모델에서 도곽 찾는 중'
-    $cands = @()
-    $ss = $null
+    $cands = New-Object 'System.Collections.Generic.List[object]'
+    $ss = $null; $ents = $null; $total = 0
     try {
-      $ss = Invoke-Com { $doc.SelectionSets.Add('FDV' + (Get-Random)) }
+      # 컬렉션을 돌려주는 호출은 PowerShell이 풀어 버리지 않게 바로 받는다
+      $ss = $doc.SelectionSets.Add('FDV' + (Get-Random))
       $missingArg = [Reflection.Missing]::Value
-      Invoke-Com { $ss.Select(5, $missingArg, $missingArg, [int16[]]@(0, 410), [object[]]@('INSERT,LWPOLYLINE', 'Model')) } | Out-Null
-      $ents = $ss
+      $ss.Select(5, $missingArg, $missingArg, [int16[]]@(0, 410), [object[]]@('INSERT,LWPOLYLINE', 'Model'))
+      $ents = $ss; $total = [int]$ss.Count
+      Log "  선택 필터로 블록·폴리선 $total개"
     } catch {
       Log "  선택 필터를 못 써서 모델 전체를 훑어요 ($_)"
-      $ents = Invoke-Com { $doc.ModelSpace }
+      if ($ss) { try { $ss.Delete() } catch {}; $ss = $null }
+      $ents = $doc.ModelSpace
+      try { $total = [int]$ents.Count } catch {}
+      Log "  모델 개체 $total개"
     }
     $n = 0
     foreach ($e in $ents) {
-      $n++; if ($n -gt 60000) { Log '  개체가 너무 많아 6만 개까지만 봤어요'; break }
+      $n++
+      if ($n % 1000 -eq 0) { Log "  도곽 찾는 중 $n/$total" }
+      if ($n -gt 60000) { Log '  개체가 너무 많아 6만 개까지만 봤어요'; break }
       try {
         $on = [string]$e.ObjectName
         if ($on -eq 'AcDbBlockReference') {
           $mn = $null; $mx = $null
           $e.GetBoundingBox([ref]$mn, [ref]$mx)
-          $cands += [pscustomobject]@{ Kind = 'block'; Name = [string]$e.Name; MinX = $mn[0]; MinY = $mn[1]; MaxX = $mx[0]; MaxY = $mx[1] }
+          $cands.Add([pscustomobject]@{ Kind = 'block'; Name = [string]$e.Name; MinX = $mn[0]; MinY = $mn[1]; MaxX = $mx[0]; MaxY = $mx[1] })
         } elseif ($on -eq 'AcDbPolyline') {
           if (-not [bool]$e.Closed) { continue }
           $co = [double[]]$e.Coordinates
           if ($co.Count -eq 10 -and $co[0] -eq $co[8] -and $co[1] -eq $co[9]) { $co = $co[0..7] }
           if (Test-RectCoords $co) {
             $xs = @($co[0], $co[2], $co[4], $co[6]); $ys = @($co[1], $co[3], $co[5], $co[7])
-            $cands += [pscustomobject]@{ Kind = 'rect'; Name = ''
+            $cands.Add([pscustomobject]@{ Kind = 'rect'; Name = ''
               MinX = ($xs | Measure-Object -Minimum).Minimum; MaxX = ($xs | Measure-Object -Maximum).Maximum
-              MinY = ($ys | Measure-Object -Minimum).Minimum; MaxY = ($ys | Measure-Object -Maximum).Maximum }
+              MinY = ($ys | Measure-Object -Minimum).Minimum; MaxY = ($ys | Measure-Object -Maximum).Maximum })
           }
         }
       } catch {}
@@ -247,7 +254,7 @@ try {
     $emin = Invoke-Com { $doc.GetVariable('EXTMIN') }; $emax = Invoke-Com { $doc.GetVariable('EXTMAX') }
     $extW = [double]$emax[0] - [double]$emin[0]; $extH = [double]$emax[1] - [double]$emin[1]
     if ($extW -le 0 -or $extH -le 0 -or $extW -gt 1e12) { $extW = 1; $extH = 1 }
-    $frames = @(Select-Frames $cands $extW $extH)
+    $frames = @(Select-Frames @($cands) $extW $extH)
     Log "  모델 개체 $n개 확인"
     Log "  도곽 후보 $($cands.Count)개 중 도곽 $($frames.Count)장"
     if ($frames.Count -gt 0) {

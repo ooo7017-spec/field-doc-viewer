@@ -185,5 +185,25 @@ function Test-FontAvailable([string]$File, [string[]]$SearchDirs) {
     if ([string]::IsNullOrWhiteSpace($d)) { continue }
     foreach ($c in $cands) { if (Test-Path -LiteralPath (Join-Path $d $c)) { return $true } }
   }
+  # 트루타입은 파일 이름이 달라도 설치돼 있으면 된다 (예: Dotum.ttf → gulim.ttc 안의 돋움)
+  $ext = [IO.Path]::GetExtension($name).ToLower()
+  if ($ext -in @('.ttf', '.ttc', '.otf')) {
+    $face = [IO.Path]::GetFileNameWithoutExtension($name).ToLower()
+    foreach ($n in (Get-InstalledFontNames)) { if ($n.ToLower().Contains($face)) { return $true } }
+  }
   return $false
+}
+
+$script:FontNames = $null
+function Get-InstalledFontNames {
+  if ($null -ne $script:FontNames) { return $script:FontNames }
+  $names = @()
+  foreach ($key in @('HKLM:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts', 'HKCU:\SOFTWARE\Microsoft\Windows NT\CurrentVersion\Fonts')) {
+    try {
+      $item = Get-ItemProperty -Path $key -ErrorAction Stop
+      foreach ($p in $item.PSObject.Properties) { if ($p.Name -notlike 'PS*') { $names += $p.Name; $names += [string]$p.Value } }
+    } catch {}
+  }
+  $script:FontNames = $names
+  return $names
 }
