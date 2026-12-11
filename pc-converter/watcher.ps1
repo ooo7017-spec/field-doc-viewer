@@ -83,6 +83,11 @@ while ($true) {
       if ($shares.Count -eq 0) { Log "NAS($Nas) 공유 폴더 목록을 못 읽었어요. 탐색기에서 NAS를 한 번 열어 로그인해 주세요." }
     }
     $queues = @()
+    if ($cfg.queueParent) {
+      $q = Join-Path ([string]$cfg.queueParent) $QueueName
+      if (-not (Test-Path -LiteralPath $q)) { try { New-Item -ItemType Directory -Path $q -Force | Out-Null } catch {} }
+      if (Test-Path -LiteralPath $q) { $queues += $q }
+    }
     foreach ($s in $shares) {
       $q = $Nas + '\' + $s + '\' + $QueueName
       if (Test-Path -LiteralPath $q) {

@@ -17,6 +17,7 @@ class _NasSettingsScreenState extends State<NasSettingsScreen> {
   final _user = TextEditingController();
   final _pass = TextEditingController();
   final _memo = TextEditingController(text: '/현장메모');
+  final _convert = TextEditingController();
   bool _busy = false;
   bool _hidePass = true;
   String? _result;
@@ -32,6 +33,7 @@ class _NasSettingsScreenState extends State<NasSettingsScreen> {
         _user.text = s.user;
         _pass.text = s.password;
         _memo.text = s.memoFolder;
+        _convert.text = s.convertFolder;
       });
     });
   }
@@ -42,6 +44,7 @@ class _NasSettingsScreenState extends State<NasSettingsScreen> {
     _user.dispose();
     _pass.dispose();
     _memo.dispose();
+    _convert.dispose();
     super.dispose();
   }
 
@@ -50,7 +53,12 @@ class _NasSettingsScreenState extends State<NasSettingsScreen> {
     if (url.isNotEmpty && !url.startsWith('http')) url = 'https://$url';
     var memo = _memo.text.trim();
     if (!memo.startsWith('/')) memo = '/$memo';
-    return NasSettings(url: url, user: _user.text.trim(), password: _pass.text, memoFolder: memo);
+    var convert = _convert.text.trim().replaceAll('\\', '/');
+    while (convert.endsWith('/')) {
+      convert = convert.substring(0, convert.length - 1);
+    }
+    if (convert.isNotEmpty && !convert.startsWith('/')) convert = '/$convert';
+    return NasSettings(url: url, user: _user.text.trim(), password: _pass.text, memoFolder: memo, convertFolder: convert);
   }
 
   Future<bool> _test() async {
@@ -145,6 +153,17 @@ class _NasSettingsScreenState extends State<NasSettingsScreen> {
                   decoration: const InputDecoration(
                     labelText: '메모 사본 모아둘 폴더',
                     helperText: 'NAS 안의 경로. 없으면 처음 저장할 때 만들어요.',
+                    border: OutlineInputBorder(),
+                  ),
+                ),
+                const SizedBox(height: 14),
+                TextField(
+                  controller: _convert,
+                  decoration: const InputDecoration(
+                    labelText: '도면 PDF 변환 요청 폴더 (선택)',
+                    hintText: '예: /서버1/자료',
+                    helperText: '사무실 PC 변환기 설치 때 알려 준 경로. 비우면 각 공유 폴더 맨 위를 써요.',
+                    helperMaxLines: 2,
                     border: OutlineInputBorder(),
                   ),
                 ),

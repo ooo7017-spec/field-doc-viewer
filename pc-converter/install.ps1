@@ -83,7 +83,31 @@ while ($true) {
   Say '     로그인 창이 나오면 "자격 증명 기억"에 체크한 뒤 로그인하세요. 그다음 다시 입력해 주세요.'
   Say '   (NAS 이름 대신 내부 IP 주소를 넣어도 돼요. DSM 제어판 > 네트워크에서 확인)'
 }
-$cfg = [ordered]@{ nas = $nas; shares = @(); visible = $false; timeoutMinutes = 10 }
+# 변환 요청 폴더 (앱과 같은 곳을 봐야 한다)
+$queueParent = ''; $appPath = ''
+if (Test-Path $cfgPath) { try { $queueParent = [string](Get-Content $cfgPath -Raw -Encoding UTF8 | ConvertFrom-Json).queueParent } catch {} }
+Say '   변환 요청 폴더: 앱이 변환 요청을 남기는 곳이에요.'
+$ans = Read-Host ("   위치를 입력하세요 (예: Z:\자료) [엔터 = " + $(if ($queueParent) { $queueParent } else { '각 공유 폴더 맨 위' }) + ']')
+if (-not [string]::IsNullOrWhiteSpace($ans)) { $queueParent = $ans.Trim().TrimEnd('\') }
+if ($queueParent) {
+  # Z:\자료 같은 드라이브 경로는 NAS 주소(\\NAS\공유\자료)로 바꿔 둔다 (변환기는 드라이브 연결 전에 켜질 수 있음)
+  if ($queueParent -match '^([A-Za-z]):(.*)$') {
+    $letter = $Matches[1] + ':'; $rest = $Matches[2]
+    $disk = Get-CimInstance Win32_LogicalDisk -Filter ("DeviceID='" + $letter + "'") -ErrorAction SilentlyContinue
+    if ($disk -and $disk.ProviderName) { $queueParent = $disk.ProviderName.TrimEnd('\') + $rest }
+  }
+  if (-not (Test-Path -LiteralPath $queueParent)) { Say "   $queueParent 폴더를 찾지 못했어요. 경로를 확인해 주세요." 'Red' }
+  else {
+    $q = Join-Path $queueParent '.현장문서_PDF요청'
+    New-Item -ItemType Directory -Path $q -Force | Out-Null
+    try { $it = Get-Item -LiteralPath $q -Force; $it.Attributes = $it.Attributes -bor [IO.FileAttributes]::Hidden } catch {}
+    $m = [regex]::Match($queueParent, '^\\\\[^\\]+(\\.*)$')
+    if ($m.Success) { $appPath = $m.Groups[1].Value -replace '\\', '/' }
+    Say "   요청 폴더: $q" 'Green'
+    if ($appPath) { Say "   ★ 앱의 NAS 설정 > '도면 PDF 변환 요청 폴더'에 이렇게 넣으세요:  $appPath" 'Cyan' }
+  }
+}
+$cfg = [ordered]@{ nas = $nas; shares = @(); queueParent = $queueParent; visible = $false; timeoutMinutes = 10 }
 $cfg | ConvertTo-Json | ForEach-Object { [IO.File]::WriteAllText($cfgPath, $_, (New-Object Text.UTF8Encoding $false)) }
 
 # 4) 여러 페이지 합치기 도구 (qpdf, 무료)

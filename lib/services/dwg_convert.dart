@@ -40,16 +40,24 @@ class DwgConverter {
 
   static const queueName = '.현장문서_PDF요청';
 
-  /// '/공유폴더/…/도면.dwg' → '/공유폴더/.현장문서_PDF요청'
-  static String queueDir(String dwgPath) {
+  /// 요청 폴더. 설정한 폴더가 있으면 그 안, 없으면 도면이 있는 공유 폴더 맨 위.
+  /// '/공유폴더/…/도면.dwg' → '/공유폴더/.현장문서_PDF요청'  또는  '/서버1/자료/.현장문서_PDF요청'
+  static String queueDirFor(String dwgPath, {String folder = ''}) {
+    final f = folder.trim();
+    if (f.isNotEmpty) {
+      final segs = f.split('/').where((s) => s.isNotEmpty);
+      return '/${segs.join('/')}/$queueName';
+    }
     final segs = dwgPath.split('/').where((s) => s.isNotEmpty).toList();
     return '/${segs.first}/$queueName';
   }
 
+  String queueDir(String dwgPath) => queueDirFor(dwgPath, folder: nas.settings.convertFolder);
+
   static String requestId(String dwgPath) => sha1.convert(utf8.encode(dwgPath)).toString().substring(0, 16);
 
-  static String requestPath(String dwgPath) => '${queueDir(dwgPath)}/${requestId(dwgPath)}.request.json';
-  static String resultPath(String dwgPath) => '${queueDir(dwgPath)}/${requestId(dwgPath)}.result.json';
+  String requestPath(String dwgPath) => '${queueDir(dwgPath)}/${requestId(dwgPath)}.request.json';
+  String resultPath(String dwgPath) => '${queueDir(dwgPath)}/${requestId(dwgPath)}.result.json';
 
   /// 변환기가 마지막으로 살아 있다고 알린 시각 (한 번도 안 왔으면 null)
   Future<DateTime?> lastHeartbeat(String dwgPath) async {

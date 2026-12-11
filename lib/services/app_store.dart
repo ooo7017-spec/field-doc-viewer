@@ -12,6 +12,7 @@ class NasSettings {
     required this.user,
     required this.password,
     this.memoFolder = '/현장메모',
+    this.convertFolder = '',
   });
 
   /// 예: https://office-nas.synology.me:5006
@@ -21,6 +22,9 @@ class NasSettings {
 
   /// 메모 사본을 모아 둘 NAS 폴더
   final String memoFolder;
+
+  /// DWG→PDF 변환 요청을 남길 NAS 폴더 (비우면 각 공유 폴더 맨 위). 예: /서버1/자료
+  final String convertFolder;
 
   bool get isComplete => url.isNotEmpty && user.isNotEmpty;
 }
@@ -40,6 +44,7 @@ class AppStore {
   static const _kUser = 'nas.user';
   static const _kPass = 'nas.password';
   static const _kMemoFolder = 'nas.memoFolder';
+  static const _kConvertFolder = 'nas.convertFolder';
   static const _kRecent = 'recent.files';
   static const _maxRecent = 20;
 
@@ -53,6 +58,7 @@ class AppStore {
       user: user,
       password: pass,
       memoFolder: _prefs.getString(_kMemoFolder) ?? '/현장메모',
+      convertFolder: _prefs.getString(_kConvertFolder) ?? '',
     );
   }
 
@@ -60,6 +66,7 @@ class AppStore {
     await _prefs.setString(_kUrl, s.url);
     await _prefs.setString(_kUser, s.user);
     await _prefs.setString(_kMemoFolder, s.memoFolder);
+    await _prefs.setString(_kConvertFolder, s.convertFolder);
     await _secure.write(key: _kPass, value: s.password);
   }
 

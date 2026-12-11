@@ -6,8 +6,8 @@ RemoteEntry f(String name, {bool dir = false}) => RemoteEntry(name: name, path: 
 
 void main() {
   test('요청 폴더는 공유 폴더 바로 아래', () {
-    expect(DwgConverter.queueDir('/설계/A동 #1/도면.dwg'), '/설계/.현장문서_PDF요청');
-    expect(DwgConverter.requestPath('/설계/a.dwg'), startsWith('/설계/.현장문서_PDF요청/'));
+    expect(DwgConverter.queueDirFor('/설계/A동 #1/도면.dwg'), '/설계/.현장문서_PDF요청');
+    expect(DwgConverter.queueDirFor('/8테라/a.dwg', folder: '/서버1/자료/'), '/서버1/자료/.현장문서_PDF요청');
     expect(DwgConverter.requestId('/설계/a.dwg'), isNot(DwgConverter.requestId('/설계/b.dwg')));
   });
 
