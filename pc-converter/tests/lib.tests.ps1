@@ -72,6 +72,36 @@ foreach ($y in @(95700, 140250)) { $cl.Add((NewC 'block' 7074 $y 52093 ($y + 291
 foreach ($x in @(67749, 130824)) { $cl.Add((NewC 'block' $x 6177 ($x + 49220) 34823 'TEXT')); $cl.Add((NewC 'block' ($x + 2400) 6600 ($x + 47419) 35714 '단면지시선')) }
 $f = @(Select-Frames $cl.ToArray() 230508 401025)
 Check "표준 용지 크기 도곽 우선: 16장 ($($f.Count)장)" ($f.Count -eq 16 -and @($f | Where-Object { $_.Name -ne 'X-Sheet' }).Count -eq 0)
+# 출력 위치 보정: ZWCAD PDF처럼(위아래 뒤집는 cm, 자르기 길, 압축) 사각형 하나 그린 PDF를 만들어 읽는다
+function New-TestPdf([string]$Path, [string]$Content, [bool]$Compress) {
+  $raw = [Text.Encoding]::ASCII.GetBytes($Content)
+  if ($Compress) {
+    $ms = New-Object IO.MemoryStream; $ms.WriteByte(0x78); $ms.WriteByte(0x9C)
+    $ds = New-Object IO.Compression.DeflateStream($ms, [IO.Compression.CompressionMode]::Compress, $true); $ds.Write($raw, 0, $raw.Length); $ds.Close()
+    $data = $ms.ToArray(); $filter = '/Filter /FlateDecode '
+  } else { $data = $raw; $filter = '' }
+  $enc = [Text.Encoding]::GetEncoding(28591)
+  $head = "%PDF-1.7`n1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj`n2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj`n3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [ 0 0 2383.937 1683.7795 ] /Contents 4 0 R >> endobj`n4 0 obj << $filter/Length $($data.Length) >>`nstream`n"
+  $bytes = $enc.GetBytes($head) + $data + $enc.GetBytes("`nendstream`nendobj`ntrailer << /Root 1 0 R >>`n%%EOF`n")
+  [IO.File]::WriteAllBytes($Path, $bytes)
+}
+# 사각형: 가운데 (1500, 900)pt, 100 x 50 pt (아래가 0인 좌표)
+$probeContent = "1 0 0 1 0 1683.7795 cm`nq`n2343.816 -28.332 m`n40.14 -28.332 l`n40.14 -1655.388 l`n2343.816 -1655.388 l`nW n`n0.7087 w`nq`n1450 -808.7795 m`n1550 -808.7795 l`n1550 -758.7795 l`n1450 -758.7795 l`n1450 -808.7795 l`nS`nQ`nBT`n/F0 38 Tf`n(1 2 3 4 m) Tj`nET`nQ`n"
+foreach ($cmp in @($false, $true)) {
+  $pp = Join-Path ([IO.Path]::GetTempPath()) ("fdv_probe_$cmp.pdf")
+  New-TestPdf $pp $probeContent $cmp
+  $bb = [FdvPdf]::PathBBox($pp)
+  Check "보정: PDF 사각형 위치 읽기 (압축=$cmp)" ($bb.Count -eq 6 -and [Math]::Abs($bb[2] - 1450) -lt 0.01 -and [Math]::Abs($bb[3] - 875) -lt 0.01 -and [Math]::Abs($bb[4] - 1550) -lt 0.01 -and [Math]::Abs($bb[5] - 925) -lt 0.01)
+  Remove-Item $pp
+}
+# 사각형(모델 폭 10,000)이 100pt로 찍힘 → 1pt = 100. 종이 가운데에서 (+308, +58)pt 떨어져 찍힘
+$o = Get-ProbeOffset $bb 50000 30000 10000 5000 40000 20000
+Check '보정: 차이 계산' ([Math]::Abs($o.DX - (50000 - 40000 - 308.0315 * 100)) -lt 1 -and [Math]::Abs($o.DY - (30000 - 20000 - 58.11 * 100)) -lt 2)
+# 보정값으로 다시 찍었다고 치면(창 가운데 = 사각형 - d) 사각형은 종이 한가운데 → 계산하면 같은 d
+$cxp = $bb[0] / 2; $cyp = $bb[1] / 2
+$o2 = Get-ProbeOffset @($bb[0], $bb[1], ($cxp - 50), ($cyp - 25), ($cxp + 50), ($cyp + 25)) 50000 30000 10000 5000 (50000 - $o.DX) (30000 - $o.DY)
+Check '보정: 다시 재면 같은 값' ([Math]::Abs($o2.DX - $o.DX) -lt 0.5 -and [Math]::Abs($o2.DY - $o.DY) -lt 0.5)
+Check '보정: 찍힌 게 없으면 null' ($null -eq (Get-ProbeOffset @(2383.9, 1683.8) 0 0 1 1 0 0))
 Check '사각형 폴리선' (Test-RectCoords @(0,0, 10,0, 10,7, 0,7))
 Check '사다리꼴 아님' (-not (Test-RectCoords @(0,0, 10,0, 9,7, 0,7)))
 

@@ -270,25 +270,95 @@ try {
     $uo = $doc.GetVariable('UCSORG'); $ux0 = $doc.GetVariable('UCSXDIR')
     Log ("  UCS 원점 {0:0} / {1:0}, X방향 {2:N2},{3:N2} / 세계좌표계={4}" -f [double]$uo[0], [double]$uo[1], [double]$ux0[0], [double]$ux0[1], $doc.GetVariable('WORLDUCS'))
   } catch {}
-  # 출력 창 좌표는 '화면 좌표(DCS)' 기준이다: 세계 좌표에서 화면 기준점(TARGET)을 빼야 한다.
-  # (이걸 안 빼면 도곽이 아니라 엉뚱한 곳이 찍힌다)
-  # 모델 탭이 켜진 뒤에 읽어야 해서 첫 도곽 출력 때 한 번 읽는다
-  $script:tgt = $null; $script:twist = 0.0
-  function Read-Target {
-    if ($script:tgt) { return }
-    $script:tgt = @(0.0, 0.0)
-    try { $t = $doc.GetVariable('TARGET'); $script:tgt = @([double]$t[0], [double]$t[1]) } catch {}
-    try { $script:twist = [double]$doc.GetVariable('VIEWTWIST') } catch {}
-    Log ("  화면 기준점(TARGET) {0:0} / {1:0}, 화면 회전 {2:0.###}" -f $script:tgt[0], $script:tgt[1], $script:twist)
+  # ── 출력 창 좌표 보정 ──
+  # 출력 창(SetWindowToPlot)에 넣은 좌표와 실제로 찍히는 곳이 도면마다 어긋날 수 있다(화면 기준점 등).
+  # 추측하지 않고 직접 잰다: 다른 레이어를 모두 끄고 도곽 가운데에 시험용 사각형 하나만 그려 PDF로 찍은 뒤,
+  # 그 사각형이 종이의 어디에 찍혔는지 읽어서 차이(d)를 구한다. 이후 모든 창 = 도곽 좌표 - d.
+  $script:off = $null
+  function Read-ViewInfo {
+    $tg = @(0.0, 0.0); $vc = @(0.0, 0.0); $tw = 0.0; $dc = $null
+    try { $t = $doc.GetVariable('TARGET'); $tg = @([double]$t[0], [double]$t[1]) } catch {}
+    try { $t = $doc.GetVariable('VIEWCTR'); $vc = @([double]$t[0], [double]$t[1]) } catch {}
+    try { $tw = [double]$doc.GetVariable('VIEWTWIST') } catch {}
+    try { $r = $doc.Utility.TranslateCoordinates([double[]]@(0.0, 0.0, 0.0), 0, 2, 0); $dc = @([double]$r[0], [double]$r[1]) } catch {}
+    $dcs = if ($dc) { '{0:0} / {1:0}' -f $dc[0], $dc[1] } else { '못 읽음' }
+    Log ("  화면 정보: 기준점(TARGET) {0:0} / {1:0}, 화면 가운데(VIEWCTR) {2:0} / {3:0}, 회전 {4:0.###}, 세계 0,0의 화면 좌표 {5}" -f $tg[0], $tg[1], $vc[0], $vc[1], $tw, $dcs)
+    return @{ Target = $tg }
   }
   function Convert-ToPlotWin([double]$x, [double]$y) {
-    if ([Math]::Abs($script:twist) -gt 1e-9) {
-      try {
-        $r = $doc.Utility.TranslateCoordinates([double[]]@($x, $y, 0.0), 0, 2, 0)   # 세계 -> 화면(DCS)
-        return @([double]$r[0], [double]$r[1])
-      } catch {}
+    return @(($x - $script:off[0]), ($y - $script:off[1]))
+  }
+  # 시험용 사각형을 찍어 d를 잰다. 창 가운데 = 사각형 가운데 - d0, 창 크기 = WinW x WinH (용지에 맞춤)
+  function Invoke-Probe($l, [double]$cx, [double]$cy, [double]$pw, [double]$ph, [double]$d0x, [double]$d0y, [double]$winW, [double]$winH, [int]$no) {
+    $medias = Set-PdfDevice $l
+    $m = Select-Media $medias 841 594 $true
+    if (-not $m -or $m.Rotate) { Log '  보정: 가로 A1 용지를 못 찾아 건너뜀'; return $null }
+    Invoke-Com { $l.CanonicalMediaName = $m.Name } | Out-Null
+    Invoke-Com { $l.PlotRotation = 0 } | Out-Null
+    Invoke-Com { $l.PaperUnits = 1 } | Out-Null
+    $wcx = $cx - $d0x; $wcy = $cy - $d0y
+    $ll = [double[]]@(($wcx - $winW / 2), ($wcy - $winH / 2)); $ur = [double[]]@(($wcx + $winW / 2), ($wcy + $winH / 2))
+    Invoke-Com { $l.SetWindowToPlot($ll, $ur) } | Out-Null
+    Invoke-Com { $l.PlotType = 4 } | Out-Null
+    Invoke-Com { $l.UseStandardScale = $true } | Out-Null
+    Invoke-Com { $l.StandardScale = 0 } | Out-Null
+    Invoke-Com { $l.CenterPlot = $true } | Out-Null
+    $pf = Join-Path $tmp ("probe$no.pdf")
+    try { Invoke-Com { $doc.Plot.PlotToFile($pf, $device) } 120 | Out-Null } catch { Log "  보정 출력 오류: $_"; return $null }
+    if (-not (Test-Path -LiteralPath $pf)) { Log '  보정 출력 파일이 안 생김'; return $null }
+    $bb = $null
+    try { $bb = [FdvPdf]::PathBBox($pf) } catch { Log "  보정 PDF 읽기 오류: $($_.Exception.Message)"; return $null }
+    if ($bb.Count -lt 6) { Log "  보정 ${no}차: 시험 사각형이 종이 밖에 찍힘"; return $null }
+    $o = Get-ProbeOffset $bb $cx $cy $pw $ph $wcx $wcy
+    if ($o) { Log ("  보정 {0}차: 사각형이 종이 {1:0}~{2:0} / {3:0}~{4:0} pt에 찍힘 → 차이 {5:0} / {6:0}" -f $no, $bb[2], $bb[4], $bb[3], $bb[5], $o.DX, $o.DY) }
+    else { Log "  보정 ${no}차: 사각형 모양이 이상해서 못 씀" }
+    return $o
+  }
+  function Measure-PlotOffset($l, $f, [double]$extW, [double]$extH) {
+    $vi = Read-ViewInfo
+    $fw = $f.MaxX - $f.MinX; $fh = $f.MaxY - $f.MinY
+    $cx = ($f.MinX + $f.MaxX) / 2; $cy = ($f.MinY + $f.MaxY) / 2
+    $pw = $fw * 0.2; $ph = $fh * 0.2
+    $layers = @(); $oldActive = $null; $probeLayer = $null; $ent = $null
+    $res = $null
+    try {
+      $oldActive = $doc.ActiveLayer
+      $probeLayer = $doc.Layers.Add('FDV_PROBE_' + (Get-Random))
+      $probeLayer.LayerOn = $true; try { $probeLayer.Freeze = $false } catch {}; try { $probeLayer.Lock = $false } catch {}
+      $doc.ActiveLayer = $probeLayer
+      foreach ($ly in $doc.Layers) {
+        try { if ($ly.Name -ne $probeLayer.Name -and [bool]$ly.LayerOn) { $ly.LayerOn = $false; $layers += $ly } } catch {}
+      }
+      $pts = [double[]]@(($cx - $pw / 2), ($cy - $ph / 2), ($cx + $pw / 2), ($cy - $ph / 2), ($cx + $pw / 2), ($cy + $ph / 2), ($cx - $pw / 2), ($cy + $ph / 2))
+      $ent = $doc.ModelSpace.AddLightWeightPolyline($pts)
+      $ent.Closed = $true; $ent.Layer = $probeLayer.Name; try { $ent.Color = 7 } catch {}
+      # 1차: 넓은 창(도면 범위의 3배)으로 대충 찾기. 못 찾으면 화면 기준점을 빼서 한 번 더.
+      $big = 3 * [Math]::Max($extW, $extH * 1.414)
+      $o1 = Invoke-Probe $l $cx $cy $pw $ph 0 0 $big ($big / 1.414) 1
+      if (-not $o1) { $o1 = Invoke-Probe $l $cx $cy $pw $ph $vi.Target[0] $vi.Target[1] ($big * 4) ($big * 4 / 1.414) 2 }
+      if ($o1) {
+        # 2차: 도곽 크기 창으로 정밀하게
+        $o2 = Invoke-Probe $l $cx $cy $pw $ph $o1.DX $o1.DY $fw $fh 3
+        if ($o2) {
+          $res = @($o2.DX, $o2.DY)
+          # 3차: 보정한 값으로 찍으면 사각형이 종이 한가운데 와야 한다(확인)
+          $o3 = Invoke-Probe $l $cx $cy $pw $ph $o2.DX $o2.DY $fw $fh 4
+          if ($o3) {
+            $err = [Math]::Max([Math]::Abs($o3.DX - $o2.DX) / $fw, [Math]::Abs($o3.DY - $o2.DY) / $fh) * 100
+            Log ("  보정 확인: 남은 어긋남 {0:0.00}% (도곽 크기 대비)" -f $err)
+          }
+        } else { $res = @($o1.DX, $o1.DY) }
+      }
+    } catch { Log "  보정 중 오류: $($_.Exception.Message)" }
+    finally {
+      try { if ($ent) { $ent.Delete() } } catch {}
+      foreach ($ly in $layers) { try { $ly.LayerOn = $true } catch {} }
+      try { if ($oldActive) { $doc.ActiveLayer = $oldActive } } catch {}
+      try { if ($probeLayer) { $probeLayer.Delete() } } catch {}
     }
-    return @(($x - $script:tgt[0]), ($y - $script:tgt[1]))
+    if ($res) { Log ("  출력 창 보정값: {0:0} / {1:0}" -f $res[0], $res[1]); return $res }
+    Log ("  보정을 못 해서 화면 기준점(TARGET)으로 대신: {0:0} / {1:0}" -f $vi.Target[0], $vi.Target[1])
+    return $vi.Target
   }
 
   function Set-PdfDevice($l) {
@@ -442,7 +512,7 @@ try {
         if ($m) { Invoke-Com { $l.CanonicalMediaName = $m.Name } | Out-Null; Invoke-Com { $l.PlotRotation = $(if ($m.Rotate) { 1 } else { 0 }) } | Out-Null }
         Invoke-Com { $l.PaperUnits = 1 } | Out-Null   # mm
         # 창 좌표는 화면 좌표(DCS) 기준이라, 도곽 좌표(세계)를 바꿔 넣는다
-        Read-Target
+        if (-not $script:off) { $script:off = Measure-PlotOffset $l $f $extW $extH }
         $w1 = Convert-ToPlotWin $f.MinX $f.MinY; $w2 = Convert-ToPlotWin $f.MaxX $f.MaxY
         $w3 = Convert-ToPlotWin $f.MinX $f.MaxY; $w4 = Convert-ToPlotWin $f.MaxX $f.MinY
         $ux = @($w1[0], $w2[0], $w3[0], $w4[0]); $uy = @($w1[1], $w2[1], $w3[1], $w4[1])

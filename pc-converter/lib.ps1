@@ -299,3 +299,144 @@ function Get-InstalledFontNames {
   $script:FontNames = $names
   return $names
 }
+
+# ── 출력 위치 자동 보정용: ZWCAD가 만든 PDF에서 선이 그려진 범위(bbox)를 읽는다 ──
+# 다른 레이어를 다 끄고 '시험용 사각형'만 출력한 PDF를 읽어, 그 사각형이 종이의 어디에 찍혔는지 잰다.
+if (-not ('FdvPdf' -as [type])) {
+Add-Type -TypeDefinition @'
+using System;
+using System.IO;
+using System.IO.Compression;
+using System.Text;
+using System.Collections.Generic;
+using System.Globalization;
+public static class FdvPdf {
+  static byte[] Inflate(byte[] data, int start, int len) {
+    // zlib 머리 2바이트를 건너뛰고 deflate 풀기
+    try {
+      using (var ms = new MemoryStream(data, start + 2, len - 2))
+      using (var ds = new DeflateStream(ms, CompressionMode.Decompress))
+      using (var o = new MemoryStream()) { ds.CopyTo(o); return o.ToArray(); }
+    } catch { return null; }
+  }
+  static int Find(byte[] b, string s, int from) {
+    byte[] p = Encoding.ASCII.GetBytes(s);
+    for (int i = from; i <= b.Length - p.Length; i++) {
+      int k = 0; while (k < p.Length && b[i + k] == p[k]) k++;
+      if (k == p.Length) return i;
+    }
+    return -1;
+  }
+  // 결과: [페이지폭, 페이지높이, minX, minY, maxX, maxY] (pt, 아래가 0). 선이 없으면 길이 2.
+  public static double[] PathBBox(string file) {
+    byte[] b = File.ReadAllBytes(file);
+    string head = Encoding.ASCII.GetString(b);
+    double pw = 0, ph = 0;
+    var mb = System.Text.RegularExpressions.Regex.Match(head, @"/MediaBox\s*\[\s*([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s*\]");
+    if (mb.Success) {
+      pw = double.Parse(mb.Groups[3].Value, CultureInfo.InvariantCulture) - double.Parse(mb.Groups[1].Value, CultureInfo.InvariantCulture);
+      ph = double.Parse(mb.Groups[4].Value, CultureInfo.InvariantCulture) - double.Parse(mb.Groups[2].Value, CultureInfo.InvariantCulture);
+    }
+    var box = new double[] { double.MaxValue, double.MaxValue, double.MinValue, double.MinValue };
+    int pos = 0;
+    while (true) {
+      int s = Find(b, "stream", pos); if (s < 0) break;
+      if (s >= 3 && b[s - 3] == 'e' && b[s - 2] == 'n' && b[s - 1] == 'd') { pos = s + 6; continue; }
+      int d0 = s + 6; if (d0 < b.Length && b[d0] == '\r') d0++; if (d0 < b.Length && b[d0] == '\n') d0++;
+      int e = Find(b, "endstream", d0); if (e < 0) break;
+      int dictStart = Math.Max(0, s - 300);
+      string dict = Encoding.ASCII.GetString(b, dictStart, s - dictStart);
+      dict = dict.Substring(dict.LastIndexOf("<<") >= 0 ? dict.LastIndexOf("<<") : 0);
+      byte[] content;
+      if (dict.Contains("/FlateDecode")) content = Inflate(b, d0, e - d0);
+      else if (dict.Contains("/Filter")) content = null;
+      else { content = new byte[e - d0]; Array.Copy(b, d0, content, 0, e - d0); }
+      if (content != null) Scan(Encoding.ASCII.GetString(content), box);
+      pos = e + 9;
+    }
+    if (box[0] == double.MaxValue) return new double[] { pw, ph };
+    return new double[] { pw, ph, box[0], box[1], box[2], box[3] };
+  }
+  // 그려지는 길(S, f 등)의 점만 모은다. 자르기 길(W n)은 뺀다. cm 변환과 q/Q를 따른다.
+  static void Scan(string c, double[] box) {
+    if (c.IndexOf(" m", StringComparison.Ordinal) < 0 && c.IndexOf(" re", StringComparison.Ordinal) < 0) return;
+    var ctm = new double[] { 1, 0, 0, 1, 0, 0 };
+    var stack = new Stack<double[]>();
+    var nums = new List<double>();
+    var path = new List<double>();
+    bool inText = false;
+    int i = 0, n = c.Length;
+    while (i < n) {
+      char ch = c[i];
+      if (char.IsWhiteSpace(ch)) { i++; continue; }
+      if (ch == '(') { int depth = 0; while (i < n) { if (c[i] == '\\') { i += 2; continue; } if (c[i] == '(') depth++; else if (c[i] == ')') { depth--; if (depth == 0) { i++; break; } } i++; } nums.Clear(); continue; }
+      if (ch == '[' || ch == ']' || ch == '<' || ch == '>' || ch == '/' ) {
+        int j = i + 1; while (j < n && !char.IsWhiteSpace(c[j]) && "[]<>/()".IndexOf(c[j]) < 0) j++; i = j; continue;
+      }
+      int st = i; while (i < n && !char.IsWhiteSpace(c[i]) && "[]<>/()".IndexOf(c[i]) < 0) i++;
+      if (i == st) { i++; nums.Clear(); continue; }
+      string t = c.Substring(st, i - st);
+      double v;
+      if ((char.IsDigit(t[0]) || t[0] == '-' || t[0] == '.' || t[0] == '+') && double.TryParse(t, NumberStyles.Float, CultureInfo.InvariantCulture, out v)) { nums.Add(v); continue; }
+      switch (t) {
+        case "BT": inText = true; break;
+        case "ET": inText = false; break;
+        case "q": stack.Push((double[])ctm.Clone()); break;
+        case "Q": if (stack.Count > 0) ctm = stack.Pop(); break;
+        case "cm":
+          if (nums.Count >= 6) {
+            int k = nums.Count - 6;
+            double a = nums[k], bb = nums[k + 1], cc = nums[k + 2], dd = nums[k + 3], ee = nums[k + 4], ff = nums[k + 5];
+            ctm = new double[] {
+              a * ctm[0] + bb * ctm[2], a * ctm[1] + bb * ctm[3],
+              cc * ctm[0] + dd * ctm[2], cc * ctm[1] + dd * ctm[3],
+              ee * ctm[0] + ff * ctm[2] + ctm[4], ee * ctm[1] + ff * ctm[3] + ctm[5] };
+          }
+          break;
+        case "m": case "l":
+          if (!inText && nums.Count >= 2) Add(path, ctm, nums[nums.Count - 2], nums[nums.Count - 1]); break;
+        case "c":
+          if (!inText && nums.Count >= 6) { for (int k = nums.Count - 6; k < nums.Count; k += 2) Add(path, ctm, nums[k], nums[k + 1]); } break;
+        case "v": case "y":
+          if (!inText && nums.Count >= 4) { for (int k = nums.Count - 4; k < nums.Count; k += 2) Add(path, ctm, nums[k], nums[k + 1]); } break;
+        case "re":
+          if (!inText && nums.Count >= 4) {
+            int k = nums.Count - 4; double x = nums[k], y = nums[k + 1], w = nums[k + 2], h = nums[k + 3];
+            Add(path, ctm, x, y); Add(path, ctm, x + w, y); Add(path, ctm, x, y + h); Add(path, ctm, x + w, y + h);
+          }
+          break;
+        case "S": case "s": case "f": case "F": case "f*": case "B": case "B*": case "b": case "b*":
+          for (int k = 0; k + 1 < path.Count; k += 2) {
+            box[0] = Math.Min(box[0], path[k]); box[1] = Math.Min(box[1], path[k + 1]);
+            box[2] = Math.Max(box[2], path[k]); box[3] = Math.Max(box[3], path[k + 1]);
+          }
+          path.Clear(); break;
+        case "n": path.Clear(); break;
+      }
+      nums.Clear();
+    }
+  }
+  static void Add(List<double> p, double[] m, double x, double y) {
+    p.Add(m[0] * x + m[2] * y + m[4]); p.Add(m[1] * x + m[3] * y + m[5]);
+  }
+}
+'@
+}
+
+# 시험용 사각형이 찍힌 위치로 '창 좌표와 실제 찍힌 곳의 차이(d)'를 계산한다.
+# 요청한 창의 가운데(WinCX,WinCY)가 종이 가운데에 오고, 실제로는 (창 + d)가 찍힌다고 본다.
+# 사각형(가운데 ProbeCX,ProbeCY, 폭 ProbeW, 높이 ProbeH)이 PDF의 BBox(pt)에 찍혔다면
+#   Probe = WinC + d + (BBox가운데 - 종이가운데) * (모델 단위 / pt)
+function Get-ProbeOffset([double[]]$BBox, [double]$ProbeCX, [double]$ProbeCY, [double]$ProbeW, [double]$ProbeH, [double]$WinCX, [double]$WinCY) {
+  if ($null -eq $BBox -or $BBox.Count -lt 6) { return $null }
+  $pw = $BBox[0]; $ph = $BBox[1]
+  $bw = $BBox[4] - $BBox[2]; $bh = $BBox[5] - $BBox[3]
+  if ($bw -le 0 -or $bh -le 0) { return $null }
+  $sx = $ProbeW / $bw; $sy = $ProbeH / $bh
+  # 가로세로 축척이 크게 다르면(돌아갔거나 잘렸으면) 믿지 않는다
+  if ([Math]::Abs($sx - $sy) / [Math]::Max($sx, $sy) -gt 0.08) { return $null }
+  $s = ($sx + $sy) / 2
+  $px = ($BBox[2] + $BBox[4]) / 2 - $pw / 2
+  $py = ($BBox[3] + $BBox[5]) / 2 - $ph / 2
+  return @{ DX = $ProbeCX - $WinCX - $px * $s; DY = $ProbeCY - $WinCY - $py * $s; Scale = $s }
+}
