@@ -64,6 +64,13 @@
       try { return !!(navigator.canShare && navigator.canShare({ files: [new File([''], 'a.pdf', { type: 'application/pdf' })] })); }
       catch (e) { return false; }
     },
+    download: function (bytes, name, mime) {
+      var url = URL.createObjectURL(new Blob([bytes], { type: mime }));
+      var a = document.createElement('a');
+      a.href = url; a.download = name; a.style.display = 'none';
+      document.body.appendChild(a); a.click(); a.remove();
+      setTimeout(function () { URL.revokeObjectURL(url); }, 60000);
+    },
     share: function (bytes, name, mime) {
       var f = new File([bytes], name, { type: mime });
       return navigator.share({ files: [f], title: name }).then(function () { return 'ok'; }, function (e) { return e && e.name === 'AbortError' ? 'cancel' : 'error:' + e; });

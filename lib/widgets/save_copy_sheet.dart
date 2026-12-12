@@ -93,12 +93,17 @@ class _SaveCopySheetState extends State<_SaveCopySheet> {
           await nas.upload(remote, bytes);
           where = 'NAS $remote';
         case SaveDestination.device:
-          if (LocalFs.isWeb && WebShare.canShareFiles) {
-            setState(() {
-              _ready = (bytes, fileName);
-              _busy = false;
-            });
-            return;
+          if (LocalFs.isWeb) {
+            if (WebShare.canShareFiles) {
+              setState(() {
+                _ready = (bytes, fileName);
+                _busy = false;
+              });
+              return;
+            }
+            WebShare.download(bytes, fileName, _isPdf ? 'application/pdf' : 'image/png');
+            where = '내려받기';
+            break;
           }
           final uri = await FilePicker.saveFile(
             fileName: fileName,

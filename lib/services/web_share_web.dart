@@ -3,6 +3,8 @@ import 'dart:typed_data';
 
 @JS('fdvShare.canShareFiles')
 external bool _canShare();
+@JS('fdvShare.download')
+external void _download(JSUint8Array bytes, JSString name, JSString mime);
 @JS('fdvShare.share')
 external JSPromise<JSString> _share(JSUint8Array bytes, JSString name, JSString mime);
 
@@ -15,6 +17,9 @@ class WebShare {
       return false;
     }
   }
+
+  /// 공유 시트가 없는 브라우저: 파일 이름을 지켜서 내려받기
+  static void download(Uint8List bytes, String name, String mime) => _download(bytes.toJS, name.toJS, mime.toJS);
 
   /// 'ok', 'cancel', 'error:…'
   static Future<String> share(Uint8List bytes, String name, String mime) async =>
