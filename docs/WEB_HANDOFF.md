@@ -60,8 +60,8 @@
 - **사본 저장 `lib/platform/save_file*.dart`**: 웹은 공유 시트(`navigator.share`, "파일에 저장") → 안 되면 내려받기.
 - **PDF**: 웹은 `PdfDocument.openData`(pdfrx가 pdfium.wasm 사용). 사진은 `Image.memory`.
 - **배포**: `web.yml` — main 푸시 = 정식 주소 `https://field-doc-viewer.pages.dev`(이름이 이미 있으면 Cloudflare가
-  뒤에 글자를 붙임. 실제 주소는 Actions 실행 요약에 나옴). 다른 브랜치는 Actions에서 "Run workflow"로 미리보기 주소.
-  비밀값이 없으면 빌드만 하고 배포는 건너뜀(경고). PR에서는 빌드 확인만.
+  뒤에 글자를 붙임. 실제 주소는 Actions 실행 요약에 나옴). 다른 브랜치에 푸시하면 미리보기 주소
+  (`https://<브랜치이름>.<프로젝트>.pages.dev`). 비밀값이 없으면 빌드만 하고 배포는 건너뜀(경고).
 - `--no-web-resources-cdn`: 화면 엔진(CanvasKit)을 구글 CDN이 아니라 우리 주소에서 받음.
 
 ## 다음에 할 일 / 남은 문제

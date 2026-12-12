@@ -1,10 +1,8 @@
 name: 웹 버전 배포 (아이폰·아이패드)
 
-# main에 올라가면 정식 주소로, 다른 브랜치는 "Actions → 웹 버전 배포 → Run workflow"로 미리보기 주소에 올린다.
+# main에 올라가면 정식 주소로, 다른 브랜치에 올라가면 그 브랜치용 미리보기 주소로 배포한다.
 on:
   push:
-    branches: [main]
-  pull_request:
   workflow_dispatch:
 
 concurrency:
@@ -54,7 +52,6 @@ jobs:
           retention-days: 14
 
       - name: Cloudflare Pages에 올리기
-        if: github.event_name != 'pull_request'
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
