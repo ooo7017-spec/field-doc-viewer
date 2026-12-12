@@ -579,6 +579,7 @@ try {
 
   # ── 페이지마다 출력 ──
   $parts = @()
+  $blankCount = 0
   $k = 0
   foreach ($pg in $pages) {
     $k++
@@ -645,7 +646,17 @@ try {
       Set-ExtentsFit $l $true
       try { Invoke-Com { $doc.Plot.PlotToFile($part, $device) } 300 | Out-Null } catch { Log "  다시 출력 오류: $_" }
     }
-    if (Test-Path -LiteralPath $part) { $parts += @{ Path = $part; Label = $pg.Label } }
+    if (Test-Path -LiteralPath $part) {
+      # 빈 종이인지 확인 (선이 하나도 없으면 출력 위치가 틀린 것)
+      $blank = $false
+      try { $blank = (([FdvPdf]::PathBBox($part)).Count -lt 6) } catch {}
+      if ($blank) { $blankCount++; Log "  [$($pg.Label)] 빈 종이로 나옴" }
+      $parts += @{ Path = $part; Label = $pg.Label; Blank = $blank }
+    }
+  }
+  if ($parts.Count -gt 0 -and $blankCount -eq $parts.Count -and $pages[0].Kind -eq 'frame') {
+    Log "  도곽 ${blankCount}장이 모두 빈 종이라 버리고 모델 전체를 한 장으로 다시 출력"
+    $parts = @()
   }
   if ($parts.Count -eq 0 -and $pages.Count -gt 0 -and $pages[0].Kind -eq 'frame') {
     Log '  도곽별 출력이 안 돼서 모델 전체를 한 장으로 다시 출력'
