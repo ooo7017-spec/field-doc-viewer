@@ -285,18 +285,37 @@ try {
   Log "  출력 장치: $device"
 
   # 흑백 출력: 설정(plotStyle)이 없으면 회색조(grayscale.ctb). 완전 흑백은 monochrome.ctb
-  $wantStyle = 'grayscale.ctb'
+  # 변환기 전용 출력 스타일(fdv_gray.ctb: 선은 검정, 254번 색 채움만 옅은 회색)을 ZWCAD 출력 스타일 폴더에 넣어 둔다
+  $ctbSrc = Join-Path $Here 'fdv_gray.ctb'
+  if (Test-Path -LiteralPath $ctbSrc) {
+    $psDirs = @()
+    try { $psDirs += @(([string]$zw.Preferences.Files.PrinterStyleSheetPath) -split ';' | Where-Object { $_ }) } catch {}
+    try { $psDirs += @(Get-ChildItem -Path (Join-Path $env:APPDATA 'ZWSoft') -Recurse -Directory -Depth 6 -ErrorAction SilentlyContinue | Where-Object { $_.Name -ieq 'PlotStyles' } | ForEach-Object { $_.FullName }) } catch {}
+    $copied = 0
+    foreach ($d in ($psDirs | Select-Object -Unique)) {
+      try { if (Test-Path -LiteralPath $d) { Copy-Item -LiteralPath $ctbSrc -Destination (Join-Path $d 'fdv_gray.ctb') -Force; $copied++ } } catch {}
+    }
+    if ($copied -eq 0) { Log '  출력 스타일 폴더를 못 찾아 회색 채움 스타일을 못 넣었어요' }
+    try { Invoke-Com { $modelLayout.RefreshPlotDeviceInfo() } | Out-Null } catch {}
+  }
+  $wantStyle = 'fdv_gray.ctb'
   try { $cfgFile = Join-Path $Here 'config.json'; if (Test-Path $cfgFile) { $c = Get-Content $cfgFile -Raw -Encoding UTF8 | ConvertFrom-Json; if ($c.plotStyle) { $wantStyle = [string]$c.plotStyle } } } catch {}
   $styleNames = @()
   try { $styleNames = @($modelLayout.GetPlotStyleTableNames()) } catch {}
+  $psm = $null; try { $psm = [int]$doc.GetVariable('PSTYLEMODE') } catch {}
+  Log ("  출력 스타일 목록 {0}개{1}" -f $styleNames.Count, $(if ($psm -eq 0) { ' (이 도면은 이름 있는 스타일(STB) 방식이라 색 기준 스타일을 못 씀)' } else { '' }))
   function Set-PlotStyle($l) {
     if ($wantStyle -eq 'color') { return }
-    $tries = @($wantStyle, 'monochrome.ctb', 'monochrome.stb')
+    $tries = @($wantStyle, 'fdv_gray.ctb', 'grayscale.ctb', 'monochrome.ctb', 'monochrome.stb') | Select-Object -Unique
     foreach ($t in $tries) {
       $hit = $styleNames | Where-Object { $_ -ieq $t } | Select-Object -First 1
       if (-not $hit -and $styleNames.Count -gt 0) { continue }
       if (-not $hit) { $hit = $t }
-      try { $l.StyleSheet = $hit; $l.PlotWithPlotStyles = $true; return } catch {}
+      try {
+        $l.StyleSheet = $hit; $l.PlotWithPlotStyles = $true
+        if (-not $script:styleLogged) { $script:styleLogged = $true; Log "  출력 스타일: $hit" }
+        return
+      } catch {}
     }
     Log '  흑백 출력 스타일을 못 정해서 색 그대로 출력'
   }
