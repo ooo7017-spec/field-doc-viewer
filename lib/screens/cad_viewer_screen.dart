@@ -3,6 +3,7 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
+import 'package:shared_preferences/shared_preferences.dart';
 
 import '../cad/cad_loader.dart';
 import '../cad/cad_render.dart';
@@ -43,7 +44,9 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
   List<DwvLayout> _layouts = [];
   _CadView? _view;
 
-  bool _dark = false;
+  /// 캐드처럼 검은 바탕이 기본. 흰 바탕(출력용)으로 바꾸면 기억해 둔다
+  bool _dark = true;
+  static const _kWhiteBg = 'cad.whiteBackground';
   final Set<String> _hidden = {};
 
   // 화면 변환: 화면 = (x*s + tx, -y*s + ty)
@@ -58,6 +61,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
   @override
   void initState() {
     super.initState();
+    _loadBackground();
     _load();
   }
 
@@ -65,6 +69,17 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
   void dispose() {
     _renderer?.dispose();
     super.dispose();
+  }
+
+  Future<void> _loadBackground() async {
+    final prefs = await SharedPreferences.getInstance();
+    final dark = !(prefs.getBool(_kWhiteBg) ?? false);
+    if (mounted && dark != _dark) {
+      setState(() {
+        _dark = dark;
+        if (_renderer != null) _rebuild();
+      });
+    }
   }
 
   Future<void> _load() async {
@@ -161,7 +176,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
 
   @override
   Widget build(BuildContext context) {
-    final bg = _dark ? const Color(0xFF1E232A) : const Color(0xFFF2F3F5);
+    final bg = _dark ? const Color(0xFF000000) : const Color(0xFFF2F3F5);
     return Scaffold(
       appBar: AppBar(
         title: Text(widget.document.displayName, overflow: TextOverflow.ellipsis),
@@ -180,10 +195,14 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
             IconButton(
               tooltip: _dark ? '흰 바탕' : '검은 바탕',
               icon: Icon(_dark ? Icons.light_mode_outlined : Icons.dark_mode_outlined),
-              onPressed: () => setState(() {
-                _dark = !_dark;
-                _rebuild();
-              }),
+              onPressed: () {
+                setState(() {
+                  _dark = !_dark;
+                  _rebuild();
+                });
+                SharedPreferences.getInstance()
+                    .then((p) => p.setBool(_kWhiteBg, !_dark));
+              },
             ),
           ],
           if (widget.onOpenPdf != null)

@@ -556,7 +556,7 @@ class CadRenderer {
     final canvas = ui.Canvas(rec);
     final paper = layoutPaperRect(layout);
     if (paper != null) {
-      canvas.drawRect(paper, ui.Paint()..color = dark ? const ui.Color(0xFF2A2F36) : const ui.Color(0xFFFFFFFF));
+      canvas.drawRect(paper, ui.Paint()..color = dark ? const ui.Color(0xFF1A1A1A) : const ui.Color(0xFFFFFFFF));
     }
     if (layout.block >= 0 && layout.block < doc.drawing.blocks.length) {
       final blk = doc.drawing.blocks[layout.block];
