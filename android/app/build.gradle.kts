@@ -27,6 +27,11 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        externalNativeBuild {
+            cmake {
+                arguments += listOf("-DCMAKE_BUILD_TYPE=Release")
+            }
+        }
     }
 
     // 고정 서명 키: GitHub Actions가 비밀값(ANDROID_KEYSTORE_BASE64)으로 upload.jks를 만들어 둔다.
@@ -43,6 +48,13 @@ android {
                 keyAlias = "upload"
                 keyPassword = keystorePassword
             }
+        }
+    }
+
+    // 도면 읽기 부품 (native/: dwgview.c + LibreDWG 하위 모듈)
+    externalNativeBuild {
+        cmake {
+            path = file("../../native/CMakeLists.txt")
         }
     }
 

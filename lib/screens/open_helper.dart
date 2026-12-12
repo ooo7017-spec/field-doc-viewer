@@ -8,6 +8,8 @@ import 'package:path_provider/path_provider.dart';
 import '../models/file_item.dart';
 import '../services/app_state.dart';
 import '../services/nas_service.dart';
+import '../cad/dwg_reader.dart';
+import 'cad_viewer_screen.dart';
 import 'dwg_flow.dart';
 import 'text_viewer_screen.dart';
 import 'viewer_screen.dart';
@@ -44,6 +46,21 @@ class OpenHelper {
   ) async {
     var target = entry;
     String? notice;
+    if (isCadFile(entry.name) && DwgReader.supported) {
+      // 도면은 앱 안 캐드 뷰어로 바로. PDF(메모용)는 뷰어 안 버튼으로
+      final local = await _withProgress(
+        context,
+        '${entry.name} 내려받는 중',
+        (progress) => nas.download(entry.path, onProgress: progress),
+      );
+      if (local == null || !context.mounted) return;
+      await _open(
+        context,
+        OpenedDocument(localPath: local, displayName: entry.name, remotePath: entry.path),
+        onOpenPdf: (c) => _openDwgPdf(c, nas, entry, siblings),
+      );
+      return;
+    }
     if (entry.kind == DocKind.dwg) {
       final pdf = await resolveDwg(context, nas, entry, siblings);
       if (pdf == null) return;
@@ -76,11 +93,39 @@ class OpenHelper {
     );
   }
 
+  /// 캐드 뷰어에서 "PDF로 보기": 예전처럼 같은 이름 PDF(사무실 PC 변환본)를 찾아 메모 화면으로
+  static Future<void> _openDwgPdf(BuildContext context, NasService nas, RemoteEntry dwg, List<RemoteEntry> siblings) async {
+    final pdf = await resolveDwg(context, nas, dwg, siblings);
+    if (pdf == null || !context.mounted) return;
+    final local = await _withProgress(
+      context,
+      '${pdf.name} 내려받는 중',
+      (progress) => nas.download(pdf.path, onProgress: progress),
+    );
+    if (local == null || !context.mounted) return;
+    await _open(
+      context,
+      OpenedDocument(localPath: local, displayName: pdf.name, remotePath: pdf.path),
+      notice: '도면의 PDF(${pdf.name})를 보여드려요.',
+    );
+  }
+
+  /// 다른 앱에서 받은 파일 열기 (이미 앱 폴더에 복사되어 있음)
+  static Future<void> openIncoming(BuildContext context, String path) async {
+    final name = p.basename(path);
+    final kind = kindOf(name);
+    if (!isCadFile(name) && !_viewable.contains(kind)) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$name 형식은 아직 열 수 없어요.')));
+      return;
+    }
+    await _open(context, OpenedDocument(localPath: path, displayName: name));
+  }
+
   /// 기기 파일 고르기.
   static Future<void> pickFromDevice(BuildContext context) async {
     final picked = await FilePicker.pickFiles(
       type: FileType.custom,
-      allowedExtensions: const ['pdf', 'jpg', 'jpeg', 'png', 'webp', 'txt', 'csv', 'log', 'md', 'ini', 'json', 'xml', 'lsp', 'scr'],
+      allowedExtensions: const ['pdf', 'dwg', 'jpg', 'jpeg', 'png', 'webp', 'txt', 'csv', 'log', 'md', 'ini', 'json', 'xml', 'lsp', 'scr'],
     );
     if (picked.isEmpty || !context.mounted) return;
     final f = picked.first;
@@ -105,15 +150,29 @@ class OpenHelper {
     await _open(context, d);
   }
 
-  static Future<void> _open(BuildContext context, OpenedDocument d, {String? notice}) async {
+  static Future<void> _open(
+    BuildContext context,
+    OpenedDocument d, {
+    String? notice,
+    void Function(BuildContext)? onOpenPdf,
+  }) async {
     await AppState.instance.store.addRecent(d);
     if (!context.mounted) return;
     await Navigator.of(context).push(MaterialPageRoute(
-      builder: (_) => d.kind == DocKind.text
-          ? TextViewerScreen(document: d)
-          : ViewerScreen(document: d, notice: notice),
+      builder: (c) => isCadFile(d.displayName)
+          ? CadViewerScreen(
+              document: d,
+              nas: AppState.instance.nas.value,
+              onOpenPdf: onOpenPdf == null ? null : () => onOpenPdf(c),
+            )
+          : d.kind == DocKind.text
+              ? TextViewerScreen(document: d)
+              : ViewerScreen(document: d, notice: notice),
     ));
   }
+
+  /// 앱 안 캐드 뷰어로 여는 파일 (DXF는 아직 PDF 흐름)
+  static bool isCadFile(String name) => p.extension(name).toLowerCase() == '.dwg';
 
   static Future<void> _explainUnsupported(BuildContext context, RemoteEntry e) {
     final label = kindLabel(e.kind);

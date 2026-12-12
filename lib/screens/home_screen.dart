@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 
 import '../models/file_item.dart';
 import '../services/app_state.dart';
+import '../services/incoming_files.dart';
 import '../services/nas_service.dart';
 import 'nas_settings_screen.dart';
 import 'open_helper.dart';
@@ -20,6 +21,17 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   _Source _source = _Source.nas;
+
+  @override
+  void initState() {
+    super.initState();
+    // 카톡·메일에서 "다음 앱으로 열기"로 받은 파일
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      IncomingFiles.listen((path) {
+        if (mounted) OpenHelper.openIncoming(context, path);
+      });
+    });
+  }
 
   Future<void> _openSettings() async {
     await Navigator.of(context).push(

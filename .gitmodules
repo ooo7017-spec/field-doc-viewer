@@ -1,0 +1,3 @@
+[submodule "native/libredwg"]
+	path = native/libredwg
+	url = https://github.com/LibreDWG/libredwg
