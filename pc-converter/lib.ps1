@@ -354,7 +354,18 @@ public static class FdvPdf {
       if (dict.Contains("/FlateDecode")) content = Inflate(b, d0, e - d0);
       else if (dict.Contains("/Filter")) content = null;
       else { content = new byte[e - d0]; Array.Copy(b, d0, content, 0, e - d0); }
-      if (content != null) Scan(Encoding.ASCII.GetString(content), box);
+      if (content != null) {
+        string cs = Encoding.ASCII.GetString(content);
+        if (pw <= 0) {
+          // 페이지 정보가 압축된 개체 묶음 안에 있는 PDF도 있다
+          var mb2 = System.Text.RegularExpressions.Regex.Match(cs, @"/MediaBox\s*\[\s*([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s+([-\d.]+)\s*\]");
+          if (mb2.Success) {
+            pw = double.Parse(mb2.Groups[3].Value, CultureInfo.InvariantCulture) - double.Parse(mb2.Groups[1].Value, CultureInfo.InvariantCulture);
+            ph = double.Parse(mb2.Groups[4].Value, CultureInfo.InvariantCulture) - double.Parse(mb2.Groups[2].Value, CultureInfo.InvariantCulture);
+          }
+        }
+        Scan(cs, box);
+      }
       pos = e + 9;
     }
     if (box[0] == double.MaxValue) return new double[] { pw, ph };
@@ -433,6 +444,7 @@ public static class FdvPdf {
 function Get-ProbeOffset([double[]]$BBox, [double]$ProbeCX, [double]$ProbeCY, [double]$ProbeW, [double]$ProbeH, [double]$WinCX, [double]$WinCY) {
   if ($null -eq $BBox -or $BBox.Count -lt 6) { return $null }
   $pw = $BBox[0]; $ph = $BBox[1]
+  if ($pw -le 0 -or $ph -le 0) { return $null }   # 종이 크기를 모르면 계산하지 않는다
   $bw = $BBox[4] - $BBox[2]; $bh = $BBox[5] - $BBox[3]
   if ($bw -le 0 -or $bh -le 0) { return $null }
   $sx = $ProbeW / $bw; $sy = $ProbeH / $bh

@@ -23,6 +23,13 @@ function Log([string]$m) {
   Write-Host $line
 }
 
+# 지금 하는 단계를 파일에 적어 둔다. 감시 프로그램이 한 단계가 너무 오래 걸리면 ZWCAD에 ESC를 보내 풀어 준다.
+$script:StepFile = $null
+function Set-Step([string]$name) {
+  if (-not $script:StepFile) { return }
+  try { Set-Content -LiteralPath $script:StepFile -Value $name -Encoding UTF8 } catch {}
+}
+
 # ZWCAD가 바쁠 때 COM 호출이 거절되면 잠시 뒤 다시 시도
 function Invoke-Com([scriptblock]$Block, [int]$Seconds = 90) {
   $deadline = (Get-Date).AddSeconds($Seconds)
@@ -71,9 +78,11 @@ try {
   # 도면을 열 때 뜨는 확인 창(글꼴 없음 등)을 자동으로 닫아 주는 감시를 따로 켠다
   $zwPids = @(Get-Process -Name 'ZWCAD*' -ErrorAction SilentlyContinue | ForEach-Object { $_.Id })
   $stopFlag = Join-Path $tmp 'stop.flag'
+  $script:StepFile = Join-Path $tmp 'step.txt'
+  Set-Step ''
   if ($zwPids.Count -gt 0) {
     $watchArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + (Join-Path $Here 'dialog-watch.ps1') + '"'),
-      '-Pids', ($zwPids -join ','), '-LogFile', ('"' + $LogFile + '"'), '-StopFlag', ('"' + $stopFlag + '"'))
+      '-Pids', ($zwPids -join ','), '-LogFile', ('"' + $LogFile + '"'), '-StopFlag', ('"' + $stopFlag + '"'), '-StepFile', ('"' + $script:StepFile + '"'))
     try { $watcherProc = Start-Process -FilePath 'powershell.exe' -ArgumentList $watchArgs -WindowStyle Hidden -PassThru } catch { Log "  확인 창 감시를 켜지 못했어요: $_" }
   }
 
@@ -101,8 +110,32 @@ try {
   try { $doc.SetVariable('BACKGROUNDPLOT', 0) } catch {}
   # 도면을 열 때 자동으로 실행되는 리습 명령이 입력을 기다리고 있으면 ZWCAD가 다른 요청에 답하지 않는다.
   # 잠깐 기다렸다가 진행 중인 명령을 취소(Ctrl+C 두 번)한다.
+  # 새로 켠 ZWCAD는 리습이 늦게 뜨기도 해서, 쉬는 상태가 될 때까지 ESC를 보내며 기다린다.
+  function Test-ZwIdle {
+    try { return [bool]$zw.GetZcadState().IsQuiescent } catch {}
+    try { return [bool]$zw.GetAcadState().IsQuiescent } catch {}
+    return $null
+  }
+  function Wait-ZwIdle([string]$why, [int]$sec = 30) {
+    $t0 = Get-Date
+    try { $doc.Activate() } catch {}
+    while (((Get-Date) - $t0).TotalSeconds -lt $sec) {
+      $q = Test-ZwIdle
+      if ($q -eq $true) { return }
+      if ($null -eq $q) {
+        # 상태를 못 읽는 버전: 명령 취소만 한 번 보내고 넘어간다
+        try { $doc.SendCommand([string][char]27 + [char]27) } catch {}
+        Start-Sleep -Milliseconds 500
+        return
+      }
+      try { $doc.SendCommand([string][char]27 + [char]27) } catch {}
+      Start-Sleep -Milliseconds 700
+    }
+    Log "  ($why) ZWCAD가 ${sec}초 동안 바빠요. 그대로 진행"
+  }
   Start-Sleep -Seconds 3
   try { Log '  진행 중인 명령 취소'; Invoke-Com { $doc.SendCommand([string][char]3 + [char]3) } 30 | Out-Null; Start-Sleep -Seconds 1 } catch { Log "  명령 취소 실패(무시): $_" }
+  Wait-ZwIdle '도면 연 뒤' 20
   Invoke-Com { $doc.SetVariable('BACKGROUNDPLOT', 0) } | Out-Null
 
   # ── 외부참조: 경로가 다른 PC 기준이면 이름으로 찾아 다시 연결 ──
@@ -182,11 +215,14 @@ try {
     $ss = $null
     try {
       # 솔리드 해치(무늬 이름 SOLID)와 SOLID 면만 필터로 한 번에 고르고, 하나씩 검사하지 않는다
+      Wait-ZwIdle '채움 고르기 전' 20
+      Set-Step '꽉 찬 채움 고르기'
       $ss = $doc.SelectionSets.Add('FDVH' + (Get-Random))
       $codes = [int16[]]@(-4, -4, 0, 2, -4, 0, -4)
       $vals = [object[]]@('<OR', '<AND', 'HATCH', 'SOLID', 'AND>', 'SOLID', 'OR>')
       $ss.Select(5, $missingArg, $missingArg, $codes, $vals)
       $cnt = [int]$ss.Count
+      Set-Step ''
       Log "  꽉 찬 채움 ${cnt}개"
       # 잠긴 레이어의 개체는 색을 못 바꾸므로 잠금을 풀어 둔다 (원본은 저장하지 않음)
       if ($cnt -gt 0) {
@@ -249,18 +285,37 @@ try {
   Log "  출력 장치: $device"
 
   # 흑백 출력: 설정(plotStyle)이 없으면 회색조(grayscale.ctb). 완전 흑백은 monochrome.ctb
-  $wantStyle = 'grayscale.ctb'
+  # 변환기 전용 출력 스타일(fdv_gray.ctb: 선은 검정, 254번 색 채움만 옅은 회색)을 ZWCAD 출력 스타일 폴더에 넣어 둔다
+  $ctbSrc = Join-Path $Here 'fdv_gray.ctb'
+  if (Test-Path -LiteralPath $ctbSrc) {
+    $psDirs = @()
+    try { $psDirs += @(([string]$zw.Preferences.Files.PrinterStyleSheetPath) -split ';' | Where-Object { $_ }) } catch {}
+    try { $psDirs += @(Get-ChildItem -Path (Join-Path $env:APPDATA 'ZWSoft') -Recurse -Directory -Depth 6 -ErrorAction SilentlyContinue | Where-Object { $_.Name -ieq 'PlotStyles' } | ForEach-Object { $_.FullName }) } catch {}
+    $copied = 0
+    foreach ($d in ($psDirs | Select-Object -Unique)) {
+      try { if (Test-Path -LiteralPath $d) { Copy-Item -LiteralPath $ctbSrc -Destination (Join-Path $d 'fdv_gray.ctb') -Force; $copied++ } } catch {}
+    }
+    if ($copied -eq 0) { Log '  출력 스타일 폴더를 못 찾아 회색 채움 스타일을 못 넣었어요' }
+    try { Invoke-Com { $modelLayout.RefreshPlotDeviceInfo() } | Out-Null } catch {}
+  }
+  $wantStyle = 'fdv_gray.ctb'
   try { $cfgFile = Join-Path $Here 'config.json'; if (Test-Path $cfgFile) { $c = Get-Content $cfgFile -Raw -Encoding UTF8 | ConvertFrom-Json; if ($c.plotStyle) { $wantStyle = [string]$c.plotStyle } } } catch {}
   $styleNames = @()
   try { $styleNames = @($modelLayout.GetPlotStyleTableNames()) } catch {}
+  $psm = $null; try { $psm = [int]$doc.GetVariable('PSTYLEMODE') } catch {}
+  Log ("  출력 스타일 목록 {0}개{1}" -f $styleNames.Count, $(if ($psm -eq 0) { ' (이 도면은 이름 있는 스타일(STB) 방식이라 색 기준 스타일을 못 씀)' } else { '' }))
   function Set-PlotStyle($l) {
     if ($wantStyle -eq 'color') { return }
-    $tries = @($wantStyle, 'monochrome.ctb', 'monochrome.stb')
+    $tries = @($wantStyle, 'fdv_gray.ctb', 'grayscale.ctb', 'monochrome.ctb', 'monochrome.stb') | Select-Object -Unique
     foreach ($t in $tries) {
       $hit = $styleNames | Where-Object { $_ -ieq $t } | Select-Object -First 1
       if (-not $hit -and $styleNames.Count -gt 0) { continue }
       if (-not $hit) { $hit = $t }
-      try { $l.StyleSheet = $hit; $l.PlotWithPlotStyles = $true; return } catch {}
+      try {
+        $l.StyleSheet = $hit; $l.PlotWithPlotStyles = $true
+        if (-not $script:styleLogged) { $script:styleLogged = $true; Log "  출력 스타일: $hit" }
+        return
+      } catch {}
     }
     Log '  흑백 출력 스타일을 못 정해서 색 그대로 출력'
   }
@@ -309,6 +364,12 @@ try {
     $bb = $null
     try { $bb = [FdvPdf]::PathBBox($pf) } catch { Log "  보정 PDF 읽기 오류: $($_.Exception.Message)"; return $null }
     if ($bb.Count -lt 6) { Log "  보정 ${no}차: 시험 사각형이 종이 밖에 찍힘"; return $null }
+    if ($bb[0] -le 0 -or $bb[1] -le 0) {
+      # PDF에서 종이 크기를 못 읽으면 고른 용지 크기(mm)로 (가로 방향)
+      $msz = Get-MediaSize $m.Name
+      if (-not $msz) { Log "  보정 ${no}차: 종이 크기를 몰라서 못 씀"; return $null }
+      $bb[0] = [Math]::Max($msz.W, $msz.H) * 72 / 25.4; $bb[1] = [Math]::Min($msz.W, $msz.H) * 72 / 25.4
+    }
     $o = Get-ProbeOffset $bb $cx $cy $pw $ph $wcx $wcy
     if ($o) { Log ("  보정 {0}차: 사각형이 종이 {1:0}~{2:0} / {3:0}~{4:0} pt에 찍힘 → 차이 {5:0} / {6:0}" -f $no, $bb[2], $bb[4], $bb[3], $bb[5], $o.DX, $o.DY) }
     else { Log "  보정 ${no}차: 사각형 모양이 이상해서 못 씀" }
@@ -340,14 +401,15 @@ try {
         # 2차: 도곽 크기 창으로 정밀하게
         $o2 = Invoke-Probe $l $cx $cy $pw $ph $o1.DX $o1.DY $fw $fh 3
         if ($o2) {
-          $res = @($o2.DX, $o2.DY)
-          # 3차: 보정한 값으로 찍으면 사각형이 종이 한가운데 와야 한다(확인)
+          # 3차: 보정한 값으로 찍으면 사각형이 종이 한가운데 와야 한다. 확인될 때만 보정값을 쓴다.
           $o3 = Invoke-Probe $l $cx $cy $pw $ph $o2.DX $o2.DY $fw $fh 4
           if ($o3) {
             $err = [Math]::Max([Math]::Abs($o3.DX - $o2.DX) / $fw, [Math]::Abs($o3.DY - $o2.DY) / $fh) * 100
             Log ("  보정 확인: 남은 어긋남 {0:0.00}% (도곽 크기 대비)" -f $err)
-          }
-        } else { $res = @($o1.DX, $o1.DY) }
+            if ($err -lt 1.0) { $res = @($o2.DX, $o2.DY) }
+            else { Log '  보정 확인 실패(어긋남이 1% 넘음)' }
+          } else { Log '  보정 확인 실패(확인용 출력에서 사각형이 안 보임)' }
+        }
       }
     } catch { Log "  보정 중 오류: $($_.Exception.Message)" }
     finally {
@@ -414,10 +476,13 @@ try {
 
       # ── 1) 블록: 이름별로 한 번만 크기를 재고, 도곽이 될 수 있는 크기인 것만 범위를 계산 ──
       function Get-Sel([int16[]]$codes, [object[]]$vals) {
+        Set-Step '도곽 후보 고르기'
         $ss = $doc.SelectionSets.Add('FDV' + (Get-Random))
-        try { $ss.Select(5, $missingArg, $missingArg, $codes, $vals) } catch { try { $ss.Delete() } catch {}; throw }
+        try { $ss.Select(5, $missingArg, $missingArg, $codes, $vals) } catch { Set-Step ''; try { $ss.Delete() } catch {}; throw }
+        Set-Step ''
         return ,$ss
       }
+      Wait-ZwIdle '도곽 찾기 전' 20
       function Add-InsertCand($e, [string]$bn) {
         $mn = $null; $mx = $null
         $e.GetBoundingBox([ref]$mn, [ref]$mx)
@@ -540,6 +605,7 @@ try {
 
   # ── 페이지마다 출력 ──
   $parts = @()
+  $blankCount = 0
   $k = 0
   foreach ($pg in $pages) {
     $k++
@@ -606,7 +672,17 @@ try {
       Set-ExtentsFit $l $true
       try { Invoke-Com { $doc.Plot.PlotToFile($part, $device) } 300 | Out-Null } catch { Log "  다시 출력 오류: $_" }
     }
-    if (Test-Path -LiteralPath $part) { $parts += @{ Path = $part; Label = $pg.Label } }
+    if (Test-Path -LiteralPath $part) {
+      # 빈 종이인지 확인 (선이 하나도 없으면 출력 위치가 틀린 것)
+      $blank = $false
+      try { $blank = (([FdvPdf]::PathBBox($part)).Count -lt 6) } catch {}
+      if ($blank) { $blankCount++; Log "  [$($pg.Label)] 빈 종이로 나옴" }
+      $parts += @{ Path = $part; Label = $pg.Label; Blank = $blank }
+    }
+  }
+  if ($parts.Count -gt 0 -and $blankCount -eq $parts.Count -and $pages[0].Kind -eq 'frame') {
+    Log "  도곽 ${blankCount}장이 모두 빈 종이라 버리고 모델 전체를 한 장으로 다시 출력"
+    $parts = @()
   }
   if ($parts.Count -eq 0 -and $pages.Count -gt 0 -and $pages[0].Kind -eq 'frame') {
     Log '  도곽별 출력이 안 돼서 모델 전체를 한 장으로 다시 출력'
