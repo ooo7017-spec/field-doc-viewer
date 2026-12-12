@@ -165,8 +165,22 @@ try {
     $sameFile = $false
     try { $sameFile = ((Resolve-Path -LiteralPath $asWritten -ErrorAction Stop).ProviderPath -eq $found) } catch {}
     if (-not $sameFile) {
-      try { Invoke-Com { $b.Path = $found } | Out-Null; Invoke-Com { $b.Reload() } | Out-Null; Log "  외부참조 다시 연결: $xp → $found" }
-      catch { Log "  외부참조 다시 연결 실패: $xp ($_)" }
+      $ok = $false
+      try { Invoke-Com { $b.Path = $found } | Out-Null; Invoke-Com { $b.Reload() } | Out-Null; $ok = $true; Log "  외부참조 다시 연결: $xp → $found" }
+      catch {
+        # ZWCAD가 COM으로 경로 바꾸기를 지원하지 않는 경우: 명령(-XREF 경로)으로 바꾼다
+        Log "  외부참조 경로 바꾸기를 명령으로 다시 시도: $xp ($($_.Exception.Message))"
+        try {
+          $lq = { param($t) '"' + ($t -replace '\\', '\\' -replace '"', '\"') + '"' }
+          $cmd = '(command "._-XREF" "_P" ' + (& $lq $bn) + ' ' + (& $lq $found) + ')(command "._-XREF" "_R" ' + (& $lq $bn) + ')' + "`n"
+          Invoke-Com { $doc.SendCommand($cmd) } 60 | Out-Null
+          Wait-ZwIdle '외부참조 다시 연결' 30
+          $now = ''; try { $now = [string]$b.Path } catch {}
+          if ($now -ieq $found) { $ok = $true; Log "  외부참조 다시 연결(명령): $xp → $found" }
+          else { Log "  외부참조 다시 연결 실패(명령 후 경로: $now)" }
+        } catch { Log "  외부참조 다시 연결 실패: $xp ($($_.Exception.Message))" }
+      }
+      if (-not $ok) { $missing += (Split-Path -Leaf $xp) }
     }
   }
   $result.missingXrefs = @($missing | Select-Object -Unique)
@@ -499,6 +513,8 @@ try {
       }
       Log "  블록 종류 $($names.Count)개 확인 중"
       $nIns = 0; $nBox = 0; $nSkip = 0
+      # 1단계: 이름마다 첫 번째 것만 범위를 잰다 (블록 자체 크기 알아내기)
+      $multi = New-Object 'System.Collections.Generic.List[object]'
       foreach ($bn in $names) {
         $ss = $null
         try {
@@ -506,7 +522,6 @@ try {
           $cnt = [int]$ss.Count
           if ($cnt -eq 0) { continue }
           $nIns += $cnt
-          # 첫 번째 것으로 블록 자체 크기(축척 1 기준) 알아내기
           $e0 = $ss.Item(0)
           $mn = $null; $mx = $null
           $e0.GetBoundingBox([ref]$mn, [ref]$mx)
@@ -514,24 +529,42 @@ try {
           if ($sc -le 0) { $sc = 1 }
           $defL = [Math]::Max([double]$mx[0] - [double]$mn[0], [double]$mx[1] - [double]$mn[1]) / $sc
           $cands.Add([pscustomobject]@{ Kind = 'block'; Name = $bn; MinX = [double]$mn[0]; MinY = [double]$mn[1]; MaxX = [double]$mx[0]; MaxY = [double]$mx[1] }); $nBox++
-          if ($cnt -eq 1) { continue }
-          $need = if ($defL -gt 0) { $thr / $defL } else { 0 }
+          if ($cnt -gt 1) { $multi.Add(@{ Name = $bn; Cnt = $cnt; DefL = $defL }) }
+        } catch {
+        } finally { if ($ss) { try { $ss.Delete() } catch {} } }
+      }
+      # 도면 범위(EXTMIN/EXTMAX)가 멀리 떨어진 개체 하나 때문에 엄청 커지는 도면이 있다.
+      # 그러면 '도곽은 범위의 5% 이상' 기준이 틀어져 진짜 도곽을 건너뛰므로, 블록들로 범위를 다시 잡는다.
+      $r = Get-RobustExtents $cands.ToArray() $extW $extH
+      if ($r.Changed) {
+        Log ("  도면 범위 {0:N0} x {1:N0}이(가) 멀리 떨어진 개체 때문에 너무 커서, 블록 위치로 다시 잡음: {2:N0} x {3:N0} (빼낸 개체 {4}개)" -f $extW, $extH, $r.W, $r.H, $r.Outliers.Count)
+        foreach ($o in $r.Outliers) { [void]$cands.Remove($o) }
+        $extW = $r.W; $extH = $r.H
+        $thr = 0.05 * [Math]::Max($extW, $extH)
+      }
+      # 2단계: 여러 번 넣은 블록은 도곽 크기가 될 수 있는 것만 범위를 잰다
+      foreach ($m in $multi) {
+        $bn = $m.Name; $cnt = $m.Cnt
+        $need = if ($m.DefL -gt 0) { $thr / $m.DefL } else { 0 }
+        $ss = $null
+        try {
           if ($need -le 1.0001) {
-            for ($i = 1; $i -lt $cnt; $i++) { try { Add-InsertCand $ss.Item($i) $bn; $nBox++ } catch {} }
+            $ss = Get-Sel ([int16[]]@(0, 410, 2)) ([object[]]@('INSERT', 'Model', (Get-WildcardEscaped $bn)))
+            for ($i = 1; $i -lt [int]$ss.Count; $i++) { try { Add-InsertCand $ss.Item($i) $bn; $nBox++ } catch {} }
           } else {
-            # 작은 블록: 도곽 크기가 될 만큼 크게 넣은 것만 필터로 골라서 본다
-            $ss2 = $null
             try {
-              $ss2 = Get-Sel ([int16[]]@(0, 410, 2, -4, -4, 41, -4, 41, -4)) ([object[]]@('INSERT', 'Model', (Get-WildcardEscaped $bn), '<OR', '>=', [double]$need, '<=', [double](-$need), 'OR>'))
-              $c2 = [int]$ss2.Count
-              for ($i = 0; $i -lt $c2; $i++) { try { Add-InsertCand $ss2.Item($i) $bn; $nBox++ } catch {} }
-              $nSkip += ($cnt - $c2)
+              $ss = Get-Sel ([int16[]]@(0, 410, 2, -4, -4, 41, -4, 41, -4)) ([object[]]@('INSERT', 'Model', (Get-WildcardEscaped $bn), '<OR', '>=', [double]$need, '<=', [double](-$need), 'OR>'))
+              $c2 = [int]$ss.Count
+              # 첫 번째 것은 1단계에서 이미 쟀다: 같은 자리 후보는 나중에 하나로 합쳐진다
+              for ($i = 0; $i -lt $c2; $i++) { try { Add-InsertCand $ss.Item($i) $bn; $nBox++ } catch {} }
+              $nSkip += [Math]::Max(0, $cnt - 1 - $c2)
             } catch {
-              # 필터가 안 되면 하나씩 축척만 읽어 본다
-              for ($i = 1; $i -lt $cnt; $i++) {
+              if ($ss) { try { $ss.Delete() } catch {}; $ss = $null }
+              $ss = Get-Sel ([int16[]]@(0, 410, 2)) ([object[]]@('INSERT', 'Model', (Get-WildcardEscaped $bn)))
+              for ($i = 1; $i -lt [int]$ss.Count; $i++) {
                 try { $e = $ss.Item($i); if ([Math]::Abs([double]$e.XScaleFactor) -ge $need -or [Math]::Abs([double]$e.YScaleFactor) -ge $need) { Add-InsertCand $e $bn; $nBox++ } else { $nSkip++ } } catch {}
               }
-            } finally { if ($ss2) { try { $ss2.Delete() } catch {} } }
+            }
           }
         } catch {
         } finally { if ($ss) { try { $ss.Delete() } catch {} } }
