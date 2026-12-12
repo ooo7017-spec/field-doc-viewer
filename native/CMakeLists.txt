@@ -10,6 +10,11 @@ set(CMAKE_C_VISIBILITY_PRESET hidden)
 if(NOT CMAKE_BUILD_TYPE)
   set(CMAKE_BUILD_TYPE Release)
 endif()
+# LibreDWG의 큰 소스(자동 생성)는 컴파일에 메모리를 많이 쓴다. 깃허브 빌드 서버가
+# 메모리 부족으로 끊기지 않게 -O2, 동시에 2개까지만 컴파일
+set(CMAKE_C_FLAGS_RELEASE "-O2 -DNDEBUG" CACHE STRING "" FORCE)
+set_property(GLOBAL PROPERTY JOB_POOLS dwg_compile=2)
+set(CMAKE_JOB_POOL_COMPILE dwg_compile)
 
 # LibreDWG: 읽기만, 정적 라이브러리로
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
