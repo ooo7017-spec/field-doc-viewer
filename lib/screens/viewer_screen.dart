@@ -518,12 +518,10 @@ class _ViewerScreenState extends State<ViewerScreen> {
     return _pageFrame(
       aspect: page.width / page.height,
       pageIndex: _page - 1,
-      page: PdfPageView(
+      page: _SharpPage(
         key: ValueKey('page-$_page'),
         document: doc,
         pageNumber: _page,
-        maximumDpi: 400,
-        decoration: const BoxDecoration(color: Colors.white),
       ),
     );
   }
@@ -814,5 +812,42 @@ class _ColorDot extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+
+/// 메모 모드 페이지: 화면 크기 그대로 그리면 두 손가락으로 확대했을 때 글자·선이 흐려지므로,
+/// 화면보다 크게(최대 가로 4096픽셀) 그려 두고 줄여서 보여 준다. 확대해도 선명하게 보인다.
+class _SharpPage extends StatelessWidget {
+  const _SharpPage({super.key, required this.document, required this.pageNumber});
+  final PdfDocument document;
+  final int pageNumber;
+
+  static const double maxPixels = 4096;
+
+  @override
+  Widget build(BuildContext context) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    return LayoutBuilder(builder: (context, c) {
+      final w = c.maxWidth, h = c.maxHeight;
+      if (!w.isFinite || !h.isFinite || w <= 0 || h <= 0) {
+        return PdfPageView(document: document, pageNumber: pageNumber, maximumDpi: 400);
+      }
+      final longest = (w > h ? w : h) * dpr;
+      final k = (maxPixels / longest).clamp(1.0, 3.0);
+      return FittedBox(
+        fit: BoxFit.fill,
+        child: SizedBox(
+          width: w * k,
+          height: h * k,
+          child: PdfPageView(
+            document: document,
+            pageNumber: pageNumber,
+            maximumDpi: 600,
+            decoration: const BoxDecoration(color: Colors.white),
+          ),
+        ),
+      );
+    });
   }
 }

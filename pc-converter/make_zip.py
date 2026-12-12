@@ -5,7 +5,7 @@ import sys, zipfile, pathlib
 here = pathlib.Path(__file__).parent
 out = pathlib.Path(sys.argv[1] if len(sys.argv) > 1 else 'field-doc-pdf-converter.zip')
 files = ['1_설치.bat', '2_상태보기.bat', '3_끄기.bat', '4_지우기.bat', '설치안내.txt',
-         'install.ps1', 'watcher.ps1', 'convert-one.ps1', 'lib.ps1', 'dialog-watch.ps1']
+         'install.ps1', 'watcher.ps1', 'convert-one.ps1', 'lib.ps1', 'dialog-watch.ps1', 'fdv_gray.ctb']
 with zipfile.ZipFile(out, 'w', zipfile.ZIP_DEFLATED) as z:
     for f in files:
         data = (here / f).read_bytes()
