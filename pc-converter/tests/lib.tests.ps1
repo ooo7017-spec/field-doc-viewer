@@ -106,6 +106,11 @@ Check '표준 크기로 결정됐음 표시' ([FdvFrames]::LastExact)
 $null = @(Select-Frames $wide 430000 58800)
 Check '반복 틀은 표준 크기 아님 표시' (-not [FdvFrames]::LastExact)
 Check '와일드카드 글자 막기' ((Get-WildcardEscaped 'A-1#*') -eq 'A`-1`#`*')
+# 실제 기록(12/12 외피전개도): 넓은 창 1차 보정에서 사각형이 1111~1128 / 446~458 pt에 찍힘, 화면 기준점(TARGET) 53765 / 288259
+# 종이 크기를 못 읽은 경우(0)엔 계산하지 않아야 하고, 종이 크기가 있으면 TARGET과 같은 값이 나와야 한다
+Check '보정: 종이 크기 모르면 계산 안 함' ($null -eq (Get-ProbeOffset @(0, 0, 1111, 446, 1128, 458) 31537.5 334125 12615 8910 31537.5 334125))
+$o = Get-ProbeOffset @(2383.937, 1683.7795, 1111, 446, 1128, 458) 31537.5 334125 12615 8910 31537.5 334125
+Check ("보정: 실제 기록으로 계산하면 TARGET과 같음 ({0:0} / {1:0})" -f $o.DX, $o.DY) ([Math]::Abs($o.DX - 53765) -lt 1500 -and [Math]::Abs($o.DY - 288259) -lt 3000)
 Check '사각형 폴리선' (Test-RectCoords @(0,0, 10,0, 10,7, 0,7))
 Check '사다리꼴 아님' (-not (Test-RectCoords @(0,0, 10,0, 9,7, 0,7)))
 

@@ -345,6 +345,12 @@ try {
     $bb = $null
     try { $bb = [FdvPdf]::PathBBox($pf) } catch { Log "  보정 PDF 읽기 오류: $($_.Exception.Message)"; return $null }
     if ($bb.Count -lt 6) { Log "  보정 ${no}차: 시험 사각형이 종이 밖에 찍힘"; return $null }
+    if ($bb[0] -le 0 -or $bb[1] -le 0) {
+      # PDF에서 종이 크기를 못 읽으면 고른 용지 크기(mm)로 (가로 방향)
+      $msz = Get-MediaSize $m.Name
+      if (-not $msz) { Log "  보정 ${no}차: 종이 크기를 몰라서 못 씀"; return $null }
+      $bb[0] = [Math]::Max($msz.W, $msz.H) * 72 / 25.4; $bb[1] = [Math]::Min($msz.W, $msz.H) * 72 / 25.4
+    }
     $o = Get-ProbeOffset $bb $cx $cy $pw $ph $wcx $wcy
     if ($o) { Log ("  보정 {0}차: 사각형이 종이 {1:0}~{2:0} / {3:0}~{4:0} pt에 찍힘 → 차이 {5:0} / {6:0}" -f $no, $bb[2], $bb[4], $bb[3], $bb[5], $o.DX, $o.DY) }
     else { Log "  보정 ${no}차: 사각형 모양이 이상해서 못 씀" }
@@ -376,14 +382,15 @@ try {
         # 2차: 도곽 크기 창으로 정밀하게
         $o2 = Invoke-Probe $l $cx $cy $pw $ph $o1.DX $o1.DY $fw $fh 3
         if ($o2) {
-          $res = @($o2.DX, $o2.DY)
-          # 3차: 보정한 값으로 찍으면 사각형이 종이 한가운데 와야 한다(확인)
+          # 3차: 보정한 값으로 찍으면 사각형이 종이 한가운데 와야 한다. 확인될 때만 보정값을 쓴다.
           $o3 = Invoke-Probe $l $cx $cy $pw $ph $o2.DX $o2.DY $fw $fh 4
           if ($o3) {
             $err = [Math]::Max([Math]::Abs($o3.DX - $o2.DX) / $fw, [Math]::Abs($o3.DY - $o2.DY) / $fh) * 100
             Log ("  보정 확인: 남은 어긋남 {0:0.00}% (도곽 크기 대비)" -f $err)
-          }
-        } else { $res = @($o1.DX, $o1.DY) }
+            if ($err -lt 1.0) { $res = @($o2.DX, $o2.DY) }
+            else { Log '  보정 확인 실패(어긋남이 1% 넘음)' }
+          } else { Log '  보정 확인 실패(확인용 출력에서 사각형이 안 보임)' }
+        }
       }
     } catch { Log "  보정 중 오류: $($_.Exception.Message)" }
     finally {
