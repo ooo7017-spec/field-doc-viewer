@@ -1,10 +1,10 @@
-import 'package:file_picker/file_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/annotation.dart';
 import '../models/file_item.dart';
+import '../platform/save_file.dart';
 import '../services/app_state.dart';
 import '../services/copy_exporter.dart';
 
@@ -86,13 +86,8 @@ class _SaveCopySheetState extends State<_SaveCopySheet> {
           await nas.upload(remote, bytes);
           where = 'NAS $remote';
         case SaveDestination.device:
-          final uri = await FilePicker.saveFile(
-            fileName: fileName,
-            bytes: bytes,
-            mimeType: _isPdf ? 'application/pdf' : 'image/png',
-            dialogTitle: '메모 사본 저장',
-          );
-          if (uri == null) {
+          final saved = await saveFileToDevice(bytes, fileName, _isPdf ? 'application/pdf' : 'image/png');
+          if (!saved) {
             setState(() => _busy = false);
             return; // 사용자가 취소
           }
@@ -119,7 +114,7 @@ class _SaveCopySheetState extends State<_SaveCopySheet> {
       if (widget.doc.fromNas && nas != null)
         (SaveDestination.sameNasFolder, '원본과 같은 NAS 폴더', p.posix.dirname(widget.doc.remotePath!)),
       if (nas != null) (SaveDestination.nasMemoFolder, 'NAS 메모 폴더', nas.settings.memoFolder),
-      (SaveDestination.device, '내 기기', '저장할 위치를 직접 고르기'),
+      (SaveDestination.device, '내 기기', saveToDeviceHint),
     ];
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),

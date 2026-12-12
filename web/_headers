@@ -1,0 +1,11 @@
+# Cloudflare Pages: 새 버전이 바로 반영되도록 시작 파일은 매번 확인
+/
+  Cache-Control: no-cache
+/index.html
+  Cache-Control: no-cache
+/flutter_bootstrap.js
+  Cache-Control: no-cache
+/manifest.json
+  Cache-Control: no-cache
+/dwgview/*
+  Cache-Control: no-cache

@@ -1,9 +1,12 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:http_parser/http_parser.dart' show parseHttpDate;
 import 'package:xml/xml.dart';
+
+import '../platform/local_fs.dart';
 
 /// WebDAV 항목 하나.
 class DavEntry {
@@ -113,7 +116,7 @@ class WebDavClient {
       DateTime? modified;
       if (modText != null && modText.isNotEmpty) {
         try {
-          modified = HttpDate.parse(modText);
+          modified = parseHttpDate(modText);
         } catch (_) {}
       }
       final segs = path.split('/').where((s) => s.isNotEmpty).toList();
@@ -131,6 +134,7 @@ class WebDavClient {
 
   /// 파일을 내려받아 [savePath]에 저장. 끝까지 받은 경우에만 파일을 바꾼다.
   Future<void> download(String path, String savePath, {void Function(int, int)? onProgress}) async {
+    if (kIsWeb) return _downloadWeb(path, savePath, onProgress);
     final part = '$savePath.part';
     final r = await _dio.downloadUri(
       uriFor(path),
@@ -140,17 +144,32 @@ class WebDavClient {
     );
     if ((r.statusCode ?? 0) >= 300) {
       try {
-        await File(part).delete();
+        await LocalFs.delete(part);
       } catch (_) {}
       throw DavHttpException(r.statusCode ?? 0, path);
     }
     final expected = int.tryParse(r.headers.value('content-length') ?? '');
-    final got = await File(part).length();
+    final got = await LocalFs.length(part);
     if (expected != null && expected != got) {
-      await File(part).delete();
+      await LocalFs.delete(part);
       throw DavIncompleteException();
     }
-    await File(part).rename(savePath);
+    await LocalFs.rename(part, savePath);
+  }
+
+  /// 웹: 파일 경로로 바로 받을 수 없어 메모리로 받은 뒤 브라우저 저장소에 넣는다.
+  Future<void> _downloadWeb(String path, String savePath, void Function(int, int)? onProgress) async {
+    final r = await _dio.getUri<List<int>>(
+      uriFor(path),
+      options: Options(responseType: ResponseType.bytes),
+      onReceiveProgress: onProgress,
+    );
+    if ((r.statusCode ?? 0) >= 300) throw DavHttpException(r.statusCode ?? 0, path);
+    final data = r.data ?? const <int>[];
+    // 브라우저가 압축을 풀면 길이가 더 길 수 있어 "모자란" 경우만 실패로 본다
+    final expected = int.tryParse(r.headers.value('content-length') ?? '');
+    if (expected != null && data.length < expected) throw DavIncompleteException();
+    await LocalFs.writeBytes(savePath, data);
   }
 
   Future<void> put(String path, Uint8List bytes) async {

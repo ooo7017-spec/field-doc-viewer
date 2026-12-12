@@ -29,15 +29,30 @@ set(HAVE_ICONV_H "" CACHE INTERNAL "")
 
 add_subdirectory(libredwg EXCLUDE_FROM_ALL)
 
-add_library(dwgview SHARED dwgview.c libredwg/programs/escape.c
+set(DWGVIEW_SOURCES dwgview.c libredwg/programs/escape.c
   libredwg/src/reedsolomon.c) # 읽기에도 필요 (쓰기 끄면 빠지므로 직접 넣음)
+if(EMSCRIPTEN)
+  # 웹용: dwgview.js + dwgview.wasm (웹 워커에서 dv_export 호출). native/build_web.sh 참고
+  add_executable(dwgview ${DWGVIEW_SOURCES})
+else()
+  add_library(dwgview SHARED ${DWGVIEW_SOURCES})
+endif()
 target_include_directories(dwgview PRIVATE
   libredwg/include
   libredwg/src
   ${CMAKE_CURRENT_BINARY_DIR}/libredwg/src
   libredwg/programs)
 target_link_libraries(dwgview PRIVATE redwg m)
-target_link_options(dwgview PRIVATE "-Wl,--no-undefined")
+if(EMSCRIPTEN)
+  target_link_options(dwgview PRIVATE
+    -sMODULARIZE=1 -sEXPORT_NAME=createDwgView -sENVIRONMENT=worker
+    -sALLOW_MEMORY_GROWTH=1 -sMAXIMUM_MEMORY=2GB -sSTACK_SIZE=4MB
+    -sFORCE_FILESYSTEM=1 -sEXIT_RUNTIME=0 -sINVOKE_RUN=0
+    "-sEXPORTED_FUNCTIONS=['_dv_export','_dv_free','_malloc','_free']"
+    "-sEXPORTED_RUNTIME_METHODS=['FS','ccall','HEAPU8','HEAPU32']")
+else()
+  target_link_options(dwgview PRIVATE "-Wl,--no-undefined")
+endif()
 if(ANDROID)
   # 16KB 페이지 기기 대응
   target_link_options(dwgview PRIVATE "-Wl,-z,max-page-size=16384")

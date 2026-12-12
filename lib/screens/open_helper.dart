@@ -1,11 +1,9 @@
-import 'dart:io';
-
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import '../models/file_item.dart';
+import '../platform/local_fs.dart';
 import '../services/app_state.dart';
 import '../services/nas_service.dart';
 import '../cad/dwg_reader.dart';
@@ -129,17 +127,15 @@ class OpenHelper {
     );
     if (picked.isEmpty || !context.mounted) return;
     final f = picked.first;
-    final dir = await getApplicationSupportDirectory();
-    final local = p.join(dir.path, 'device_files', f.name);
-    await Directory(p.dirname(local)).create(recursive: true);
-    await File(local).writeAsBytes(await f.xFile.readAsBytes());
+    final local = p.join(await LocalFs.appDir(), 'device_files', f.name);
+    await LocalFs.writeBytes(local, await f.xFile.readAsBytes());
     if (!context.mounted) return;
     await _open(context, OpenedDocument(localPath: local, displayName: f.name));
   }
 
   /// 최근 파일 다시 열기 (기기에 보관된 사본을 연다).
   static Future<void> openRecent(BuildContext context, OpenedDocument d) async {
-    if (!await File(d.localPath).exists()) {
+    if (!await LocalFs.exists(d.localPath)) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('기기에 보관된 파일이 없어요. NAS에서 다시 열어 주세요.')),

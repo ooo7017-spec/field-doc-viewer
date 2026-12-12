@@ -1,7 +1,6 @@
-import 'dart:io';
-
 import 'package:path/path.dart' as p;
 
+import '../platform/local_fs.dart';
 import '../services/nas_service.dart';
 import 'cad_render.dart';
 import 'dwg_reader.dart';
@@ -68,14 +67,10 @@ class CadLoader {
           continue;
         }
       } else {
-        final f = File(c);
-        if (await f.exists()) return (c, c);
+        if (await LocalFs.exists(c)) return (c, c);
         // 대소문자 다른 이름
-        final dir = Directory(p.dirname(c));
-        if (await dir.exists()) {
-          await for (final e in dir.list()) {
-            if (e is File && p.basename(e.path).toLowerCase() == p.basename(c).toLowerCase()) return (e.path, e.path);
-          }
+        for (final e in await LocalFs.list(p.dirname(c))) {
+          if (p.basename(e).toLowerCase() == p.basename(c).toLowerCase()) return (e, e);
         }
       }
     }

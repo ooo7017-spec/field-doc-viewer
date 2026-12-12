@@ -1,0 +1,73 @@
+name: 웹 버전 배포 (아이폰·아이패드)
+
+# main에 올라가면 정식 주소로, 다른 브랜치는 "Actions → 웹 버전 배포 → Run workflow"로 미리보기 주소에 올린다.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: web-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  PAGES_PROJECT: field-doc-viewer
+
+jobs:
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - uses: mymindstorm/setup-emsdk@v14
+        with:
+          version: 7.0.5
+          actions-cache-folder: emsdk-cache
+
+      - name: 도면 읽기 부품 웹용으로 만들기 (LibreDWG → WebAssembly)
+        run: |
+          command -v ninja || (sudo apt-get update -qq && sudo apt-get install -y ninja-build)
+          ./native/build_web.sh
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+          cache: true
+
+      - name: 패키지 받기
+        run: flutter pub get
+
+      - name: 웹 앱 만들기
+        # CDN 대신 앱 주소에서 바로 화면 엔진을 받는다 (회사 망·오프라인 대비)
+        run: flutter build web --release --no-web-resources-cdn --no-wasm-dry-run
+
+      - name: 웹 앱 묶음 올리기
+        uses: actions/upload-artifact@v4
+        with:
+          name: field-doc-web
+          path: build/web
+          retention-days: 14
+
+      - name: Cloudflare Pages에 올리기
+        if: github.event_name != 'pull_request'
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          BRANCH: ${{ github.ref_name }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::warning::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID 비밀값이 없어 배포를 건너뜁니다 (docs/WEB_HANDOFF.md 참고)"
+            exit 0
+          fi
+          # 처음 한 번은 Pages 프로젝트를 만든다 (이미 있으면 넘어감)
+          npx --yes wrangler@4 pages project create "$PAGES_PROJECT" --production-branch main || true
+          npx --yes wrangler@4 pages deploy build/web --project-name "$PAGES_PROJECT" --branch "$BRANCH" --commit-dirty=true | tee deploy.log
+          url=$(grep -oE 'https://[^ ]+\.pages\.dev' deploy.log | tail -1)
+          echo "### 웹 버전 주소" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 이번 배포: $url" >> "$GITHUB_STEP_SUMMARY"
+          echo "- 정식 주소(main): https://$PAGES_PROJECT.pages.dev" >> "$GITHUB_STEP_SUMMARY"

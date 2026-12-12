@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -20,7 +21,8 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  _Source _source = _Source.nas;
+  // 웹(아이폰)에서 NAS가 아직 없으면 "내 기기"부터
+  _Source _source = kIsWeb && AppState.instance.nas.value == null ? _Source.device : _Source.nas;
 
   @override
   void initState() {
@@ -295,7 +297,7 @@ class _DeviceTabState extends State<_DeviceTab> {
             if (mounted) setState(() {});
           },
           icon: const Icon(Icons.folder_open),
-          label: const Text('기기에서 파일 열기 (PDF · 사진 · TXT)'),
+          label: const Text('기기에서 파일 열기 (도면 · PDF · 사진 · TXT)'),
         ),
         const SizedBox(height: 24),
         const Text('최근 연 파일', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
