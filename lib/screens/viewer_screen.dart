@@ -1,11 +1,12 @@
 import 'dart:async';
-import 'dart:io';
+import 'dart:typed_data';
 
 import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import '../models/annotation.dart';
 import '../models/file_item.dart';
+import '../services/local_fs.dart';
 import '../services/memo_store.dart';
 import '../widgets/color_palette.dart';
 import '../widgets/measure_draft.dart';
@@ -36,6 +37,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
   PdfDocument? _pdf;
   Size? _imageSize;
+  Uint8List? _imageBytes;
   String? _loadError;
 
   bool _memoMode = false;
@@ -88,7 +90,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
         }
         setState(() => _pdf = doc);
       } else {
-        final bytes = await File(widget.document.localPath).readAsBytes();
+        final bytes = await LocalFs.readBytes(widget.document.localPath);
+        _imageBytes = bytes;
         final img = await decodeImageFromList(bytes);
         if (!mounted) return;
         setState(() => _imageSize = Size(img.width.toDouble(), img.height.toDouble()));
@@ -109,6 +112,9 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
   /// PDF 열기. 기기가 바쁠 때 가끔 실패하는 경우가 있어 한 번 더 시도한다.
   Future<PdfDocument> _openPdfWithRetry(String path) async {
+    if (LocalFs.isWeb) {
+      return PdfDocument.openData(await LocalFs.readBytes(path), sourceName: path);
+    }
     try {
       return await PdfDocument.openFile(path);
     } catch (_) {
@@ -456,7 +462,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
     return _pageFrame(
       aspect: size.width / size.height,
       pageIndex: 0,
-      page: Image.file(File(widget.document.localPath), fit: BoxFit.fill),
+      page: Image.memory(_imageBytes!, fit: BoxFit.fill),
     );
   }
 

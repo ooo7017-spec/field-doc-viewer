@@ -1,12 +1,10 @@
-import 'dart:io';
-
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import '../models/file_item.dart';
 import '../services/app_state.dart';
+import '../services/local_fs.dart';
 import '../services/nas_service.dart';
 import '../cad/dwg_reader.dart';
 import 'cad_viewer_screen.dart';
@@ -122,24 +120,50 @@ class OpenHelper {
   }
 
   /// 기기 파일 고르기.
+  static const _deviceExts = ['pdf', 'dwg', 'jpg', 'jpeg', 'png', 'webp', 'txt', 'csv', 'log', 'md', 'ini', 'json', 'xml', 'lsp', 'scr'];
+
   static Future<void> pickFromDevice(BuildContext context) async {
-    final picked = await FilePicker.pickFiles(
-      type: FileType.custom,
-      allowedExtensions: const ['pdf', 'dwg', 'jpg', 'jpeg', 'png', 'webp', 'txt', 'csv', 'log', 'md', 'ini', 'json', 'xml', 'lsp', 'scr'],
-    );
+    // 웹(아이폰): 확장자 제한을 걸면 DWG가 회색으로 막히는 경우가 있어 모든 파일을 보여준다.
+    // 외부참조가 있는 도면은 도면과 외부참조 파일을 한 번에 여러 개 고르면 함께 불러온다.
+    final picked = LocalFs.isWeb
+        ? await FilePicker.pickFiles(type: FileType.any)
+        : await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: _deviceExts);
     if (picked.isEmpty || !context.mounted) return;
-    final f = picked.first;
-    final dir = await getApplicationSupportDirectory();
-    final local = p.join(dir.path, 'device_files', f.name);
-    await Directory(p.dirname(local)).create(recursive: true);
-    await File(local).writeAsBytes(await f.xFile.readAsBytes());
+    final dir = p.join(await LocalFs.appDir(), 'device_files');
+    final saved = <String, String>{};
+    for (final f in picked) {
+      final local = p.join(dir, f.name);
+      await LocalFs.writeBytes(local, await f.xFile.readAsBytes());
+      saved[f.name] = local;
+    }
     if (!context.mounted) return;
-    await _open(context, OpenedDocument(localPath: local, displayName: f.name));
+    var name = picked.first.name;
+    final openable = saved.keys.where((n) => isCadFile(n) || _viewable.contains(kindOf(n))).toList();
+    if (openable.isEmpty) {
+      ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$name 형식은 아직 열 수 없어요.')));
+      return;
+    }
+    if (openable.length > 1) {
+      final chosen = await showDialog<String>(
+        context: context,
+        builder: (c) => SimpleDialog(
+          title: const Text('어느 파일을 열까요?'),
+          children: [
+            for (final n in openable) SimpleDialogOption(onPressed: () => Navigator.pop(c, n), child: Text(n)),
+          ],
+        ),
+      );
+      if (chosen == null || !context.mounted) return;
+      name = chosen;
+    } else {
+      name = openable.first;
+    }
+    await _open(context, OpenedDocument(localPath: saved[name]!, displayName: name));
   }
 
   /// 최근 파일 다시 열기 (기기에 보관된 사본을 연다).
   static Future<void> openRecent(BuildContext context, OpenedDocument d) async {
-    if (!await File(d.localPath).exists()) {
+    if (!await LocalFs.exists(d.localPath)) {
       if (!context.mounted) return;
       ScaffoldMessenger.of(context).showSnackBar(
         const SnackBar(content: Text('기기에 보관된 파일이 없어요. NAS에서 다시 열어 주세요.')),

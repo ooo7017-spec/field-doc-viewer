@@ -1,4 +1,3 @@
-import 'dart:io';
 import 'dart:typed_data';
 import 'dart:ui' as ui;
 
@@ -7,6 +6,7 @@ import 'package:material_ui/material_ui.dart' show Color, Offset, Rect, Size;
 import 'package:syncfusion_flutter_pdf/pdf.dart';
 
 import '../models/annotation.dart';
+import 'local_fs.dart';
 import '../widgets/memo_painter.dart';
 
 /// 원본은 그대로 두고, 메모를 합친 새 파일(사본)의 내용을 만든다.
@@ -18,7 +18,7 @@ class CopyExporter {
   /// PDF 원본 + 메모 → 새 PDF 바이트.
   /// 원본의 글자·선은 그대로 유지되고(벡터), 메모가 그 위에 덧그려진다.
   static Future<Uint8List> pdfWithMemo(String sourcePath, DocumentMemo memo) async {
-    final bytes = await File(sourcePath).readAsBytes();
+    final bytes = await LocalFs.readBytes(sourcePath);
     _fontBytes ??= (await rootBundle.load(_fontAsset)).buffer.asUint8List();
     final doc = PdfDocument(inputBytes: bytes);
     try {
@@ -231,7 +231,7 @@ class CopyExporter {
 
   /// 사진 + 메모 → 새 PNG 바이트 (원본 해상도 유지).
   static Future<Uint8List> imageWithMemo(String sourcePath, DocumentMemo memo) async {
-    final data = await File(sourcePath).readAsBytes();
+    final data = await LocalFs.readBytes(sourcePath);
     final codec = await ui.instantiateImageCodec(data);
     final frame = await codec.getNextFrame();
     final img = frame.image;
