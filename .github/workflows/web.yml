@@ -10,7 +10,8 @@ concurrency:
   cancel-in-progress: true
 
 env:
-  PAGES_PROJECT: field-doc-viewer
+  # Cloudflare Pages 프로젝트 이름. 저장소 변수 CLOUDFLARE_PAGES_PROJECT로 바꿀 수 있음
+  PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || 'field-doc-viewer' }}
 
 jobs:
   web:
