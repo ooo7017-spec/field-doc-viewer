@@ -732,6 +732,7 @@ try {
   # ── 합치기 / 저장 ──
   $outs = @()
   $qpdf = Join-Path $Here 'qpdf\qpdf.exe'
+  if (-not (Test-Path -LiteralPath $qpdf)) { $qpdf = Join-Path $env:LOCALAPPDATA 'FieldDocConverter\qpdf\qpdf.exe' }
   if ($parts.Count -eq 1) {
     Copy-Item -LiteralPath $parts[0].Path -Destination $OutPdf -Force
     $outs += $OutPdf
