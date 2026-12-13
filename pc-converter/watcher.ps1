@@ -24,14 +24,21 @@ $timeoutMin = 10; if ($cfg.timeoutMinutes) { $timeoutMin = [int]$cfg.timeoutMinu
 Log "변환기 시작 (NAS $Nas)"
 
 # 첫 변환이 빠르도록 ZWCAD를 미리 띄워 최소화해 둔다 (config.json의 prelaunchZwcad=false면 안 함)
+# 따로 떨어진 작업으로 돌린다: ZWCAD가 시작 창 등에서 멈춰도 요청 감시는 바로 시작되게
 if ($cfg.prelaunchZwcad -ne $false -and -not (Get-Process -Name 'ZWCAD*' -ErrorAction SilentlyContinue)) {
   try {
-    $zwPre = New-Object -ComObject 'ZWCAD.Application'
-    for ($i = 0; $i -lt 60; $i++) { try { $null = $zwPre.Documents.Count; break } catch { Start-Sleep -Seconds 1 } }
-    try { $zwPre.Visible = $true; $zwPre.WindowState = 2 } catch {}
-    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($zwPre)
-    Log 'ZWCAD를 미리 띄워 둠 (최소화)'
-  } catch { Log "ZWCAD 미리 띄우기 실패(무시): $($_.Exception.Message)" }
+    $null = Start-Job -ArgumentList $LogFile -ScriptBlock {
+      param($LogFile)
+      function JLog([string]$m) { try { Add-Content -LiteralPath $LogFile -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '  ' + $m) -Encoding UTF8 } catch {} }
+      try {
+        $zwPre = New-Object -ComObject 'ZWCAD.Application'
+        for ($i = 0; $i -lt 60; $i++) { try { $null = $zwPre.Documents.Count; break } catch { Start-Sleep -Seconds 1 } }
+        try { $zwPre.Visible = $true; $zwPre.WindowState = 2 } catch {}
+        [void][Runtime.InteropServices.Marshal]::ReleaseComObject($zwPre)
+        JLog 'ZWCAD를 미리 띄워 둠 (최소화)'
+      } catch { JLog "ZWCAD 미리 띄우기 실패(무시): $($_.Exception.Message)" }
+    }
+  } catch { Log "ZWCAD 미리 띄우기 시작 실패(무시): $($_.Exception.Message)" }
 }
 
 function Get-Shares {
@@ -86,7 +93,7 @@ function Invoke-Request($File, [string]$Queue) {
   }
 }
 
-$shares = @(); $sharesAt = [datetime]::MinValue; $beatAt = [datetime]::MinValue
+$shares = @(); $sharesAt = [datetime]::MinValue; $beatAt = [datetime]::MinValue; $lastQKey = $null; $beatErr = @{}
 while ($true) {
   try {
     if (((Get-Date) - $sharesAt).TotalMinutes -ge 10 -or $shares.Count -eq 0) {
@@ -107,9 +114,14 @@ while ($true) {
         try { $it = Get-Item -LiteralPath $q -Force; if (-not ($it.Attributes -band [IO.FileAttributes]::Hidden)) { $it.Attributes = $it.Attributes -bor [IO.FileAttributes]::Hidden } } catch {}
       }
     }
+    $qKey = ($queues -join ' | ')
+    if ($qKey -ne $lastQKey) {
+      if ($queues.Count -gt 0) { Log ("요청 폴더 $($queues.Count)곳 감시 중: " + $qKey) } else { Log '감시할 요청 폴더가 아직 없어요 (앱에서 처음 변환을 누르면 생겨요)' }
+      $lastQKey = $qKey
+    }
     if (((Get-Date) - $beatAt).TotalSeconds -ge 60) {
       foreach ($q in $queues) {
-        try { Write-Json (Join-Path $q '_heartbeat.json') ([ordered]@{ time = (Get-Date -Format 'yyyy-MM-ddTHH:mm:ssK'); pc = $env:COMPUTERNAME }) } catch {}
+        try { Write-Json (Join-Path $q '_heartbeat.json') ([ordered]@{ time = (Get-Date -Format 'yyyy-MM-ddTHH:mm:ssK'); pc = $env:COMPUTERNAME }) } catch { if (-not $beatErr[$q]) { Log "살아 있음 표시를 못 남김 ($q): $($_.Exception.Message)"; $beatErr[$q] = $true } }
       }
       $beatAt = Get-Date
     }
