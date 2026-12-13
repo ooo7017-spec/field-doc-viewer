@@ -9,12 +9,16 @@ import '../services/nas_service.dart';
 import '../cad/dwg_reader.dart';
 import 'cad_viewer_screen.dart';
 import 'dwg_flow.dart';
+import 'excel_viewer_screen.dart';
 import 'text_viewer_screen.dart';
 import 'viewer_screen.dart';
 
 /// 파일을 여는 공통 흐름 (NAS 파일, 기기 파일, 최근 파일).
 class OpenHelper {
   static const _viewable = {DocKind.pdf, DocKind.image, DocKind.text};
+
+  /// 앱 안에서 바로 보는 형식인지 (도면 제외)
+  static bool _canView(String name) => _viewable.contains(kindOf(name)) || isExcelFile(name);
 
   /// 두 번 눌러 같은 파일을 동시에 받다가 깨지는 일을 막는다.
   static bool _busy = false;
@@ -64,7 +68,7 @@ class OpenHelper {
       if (pdf == null) return;
       target = pdf;
       notice = '도면의 PDF(${target.name})를 보여드려요.';
-    } else if (!_viewable.contains(entry.kind)) {
+    } else if (!_canView(entry.name)) {
       final base = p.basenameWithoutExtension(entry.name).toLowerCase();
       final pdf = siblings.where((e) =>
           !e.isDir &&
@@ -111,8 +115,7 @@ class OpenHelper {
   /// 다른 앱에서 받은 파일 열기 (이미 앱 폴더에 복사되어 있음)
   static Future<void> openIncoming(BuildContext context, String path) async {
     final name = p.basename(path);
-    final kind = kindOf(name);
-    if (!isCadFile(name) && !_viewable.contains(kind)) {
+    if (!isCadFile(name) && !_canView(name)) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$name 형식은 아직 열 수 없어요.')));
       return;
     }
@@ -120,7 +123,7 @@ class OpenHelper {
   }
 
   /// 기기 파일 고르기.
-  static const _deviceExts = ['pdf', 'dwg', 'jpg', 'jpeg', 'png', 'webp', 'txt', 'csv', 'log', 'md', 'ini', 'json', 'xml', 'lsp', 'scr'];
+  static const _deviceExts = ['pdf', 'dwg', 'jpg', 'jpeg', 'png', 'webp', 'txt', 'csv', 'log', 'md', 'ini', 'json', 'xml', 'lsp', 'scr', 'xlsx', 'xlsm'];
 
   static Future<void> pickFromDevice(BuildContext context) async {
     // 웹(아이폰): 확장자 제한을 걸면 DWG가 회색으로 막히는 경우가 있어 모든 파일을 보여준다.
@@ -138,7 +141,7 @@ class OpenHelper {
     }
     if (!context.mounted) return;
     var name = picked.first.name;
-    final openable = saved.keys.where((n) => isCadFile(n) || _viewable.contains(kindOf(n))).toList();
+    final openable = saved.keys.where((n) => isCadFile(n) || _canView(n)).toList();
     if (openable.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$name 형식은 아직 열 수 없어요.')));
       return;
@@ -191,12 +194,17 @@ class OpenHelper {
             )
           : d.kind == DocKind.text
               ? TextViewerScreen(document: d)
-              : ViewerScreen(document: d, notice: notice),
+              : isExcelFile(d.displayName)
+                  ? ExcelViewerScreen(document: d)
+                  : ViewerScreen(document: d, notice: notice),
     ));
   }
 
   /// 앱 안 캐드 뷰어로 여는 파일 (DXF는 아직 PDF 흐름)
   static bool isCadFile(String name) => p.extension(name).toLowerCase() == '.dwg';
+
+  /// 앱 안 엑셀 보기로 여는 파일 (옛날 .xls는 아직 PDF 흐름)
+  static bool isExcelFile(String name) => const {'.xlsx', '.xlsm'}.contains(p.extension(name).toLowerCase());
 
   static Future<void> _explainUnsupported(BuildContext context, RemoteEntry e) {
     final label = kindLabel(e.kind);
