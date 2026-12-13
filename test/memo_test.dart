@@ -5,10 +5,12 @@ import 'package:field_doc_viewer/models/annotation.dart';
 import 'package:field_doc_viewer/models/file_item.dart';
 import 'package:field_doc_viewer/screens/text_viewer_screen.dart';
 import 'package:field_doc_viewer/services/copy_exporter.dart';
+import 'package:field_doc_viewer/services/pdf_edit/pdf_file.dart';
 import 'package:cp949_codec/cp949_codec.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
-import 'package:syncfusion_flutter_pdf/pdf.dart';
+
+import 'pdf_test_util.dart';
 
 Stroke _line(Offset a, Offset b) => Stroke(
       color: const Color(0xFFD63B1F),
@@ -86,11 +88,7 @@ void main() {
   test('PDF 사본에 메모가 합쳐지고 원본은 그대로', () async {
     final dir = await Directory.systemTemp.createTemp('memo_test');
     final src = File('${dir.path}/원본.pdf');
-    final original = PdfDocument();
-    original.pages.add();
-    original.pages.add();
-    await src.writeAsBytes(await original.save());
-    original.dispose();
+    await src.writeAsBytes(await blankPdf(2));
     final before = await src.readAsBytes();
 
     final memo = DocumentMemo()
@@ -100,12 +98,16 @@ void main() {
     final out = await CopyExporter.pdfWithMemo(src.path, memo);
 
     expect(await src.readAsBytes(), before, reason: '원본 파일은 바뀌면 안 된다');
-    final copy = PdfDocument(inputBytes: out);
-    expect(copy.pages.count, 2);
-    final text = PdfTextExtractor(copy).extractText(startPageIndex: 1, endPageIndex: 1);
-    expect(text, contains('경사로'));
-    expect(copy.pages[1].annotations.count, 1, reason: '핀은 눌러서 내용을 볼 수 있는 주석으로도 들어간다');
-    copy.dispose();
+    expect(out.sublist(0, before.length), before, reason: '사본은 원본 뒤에 덧붙인 것 (원본 내용 그대로)');
+    final copy = PdfFile.parse(out);
+    final pages = copy.pages();
+    expect(pages.length, 2);
+    expect(embeddedText(copy), contains('경사로'));
+    final annots = copy.resolve(pages[1].dict['Annots']) as List;
+    expect(annots.length, 1, reason: '핀은 눌러서 내용을 볼 수 있는 주석으로도 들어간다');
+    final pin = copy.dict(annots.single)!;
+    expect(pdfText(pin['Contents']), '[1] 유효폭 900 확인');
+    expect(copy.resolve(pages[0].dict['Annots']), isNull, reason: '메모 없는 페이지는 그대로');
     await dir.delete(recursive: true);
   });
 
@@ -172,18 +174,13 @@ void main() {
     test('PDF 사본에 치수 글자가 들어간다', () async {
       final dir = await Directory.systemTemp.createTemp('measure_test');
       final src = File('${dir.path}/도면.pdf');
-      final original = PdfDocument();
-      original.pages.add();
-      await src.writeAsBytes(await original.save());
-      original.dispose();
+      await src.writeAsBytes(await blankPdf(1));
 
       final memo = DocumentMemo()
         ..setScale(0, (mmPerWidth: 10000, label: '1/100'))
         ..addMeasure(0, Measure(kind: MeasureKind.distance, points: const [Offset(0.1, 0.2), Offset(0.34, 0.2)], color: const Color(0xFFD63B1F)));
-      final copy = PdfDocument(inputBytes: await CopyExporter.pdfWithMemo(src.path, memo));
-      final text = PdfTextExtractor(copy).extractText();
-      expect(text.replaceAll(' ', ''), contains('2,400mm'));
-      copy.dispose();
+      final copy = PdfFile.parse(await CopyExporter.pdfWithMemo(src.path, memo));
+      expect(embeddedText(copy), contains('2,400mm'));
       await dir.delete(recursive: true);
     });
   });

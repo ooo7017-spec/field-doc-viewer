@@ -57,6 +57,16 @@
 - NAS 직접 연결(웹): 시놀로지 역방향 프록시에 CORS 헤더 추가하는 방법 검토 필요
 - 한글·엑셀·PPT: 웹에서는 같은 이름 PDF를 직접 고르는 방식부터
 
+## 오픈소스 전환 (2026-12-13, 브랜치 `claude/project-thread-l76mdk`, PR 3 위)
+
+- 사용자가 저장소를 공개(오픈소스)로 바꾸려 함 → 비밀값 점검: 키·비밀번호 없음. `pc-converter`에 회사 NAS 이름(`ecodaoom_nas`)·내부 IP 예시, 테스트에 현장 이름 예시 있음 (사용자에게 알림)
+- **Syncfusion 제거**: GPL(LibreDWG)과 함께 배포 불가라서. 사본 PDF는 `lib/services/pdf_edit/`(직접 만든 PDF 읽기·증분 저장) +
+  `pdf` 패키지(Apache-2.0)로 메모를 그린 "덧그림 PDF"를 원본 페이지에 Form XObject로 얹음. 핀은 Circle 주석(모양 포함)
+- 암호(권한 잠금) PDF는 pdfrx `encodePdf(removeSecurity: true)`로 잠금 푼 뒤 합침
+- 시험: PDFium·poppler·pypdf로 11가지 PDF(pypdf·LaTeX·cairo 상호참조 스트림·LibreOffice·크롬·깨진 xref·암호) 확인, 웹에서도 사본 저장 확인
+- 라이선스: GPL-3.0 (`LICENSE`), README에 부품 라이선스 표
+- 다음: 공개 전환 후 NAS 중계(Cloudflare Pages Functions, 사용자별 NAS 주소) — 내부 IP 차단, WebDAV 메서드만 통과, 비밀번호 저장 안 함
+
 ## 사용자 정보
 
 - 개발자가 아님. 한국어로 쉽게 설명. 키·비밀번호는 채팅에 붙이지 말고 GitHub 비밀값으로만.

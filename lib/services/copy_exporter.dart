@@ -2,232 +2,144 @@ import 'dart:typed_data';
 import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart' show rootBundle;
-import 'package:material_ui/material_ui.dart' show Color, Offset, Rect, Size;
-import 'package:syncfusion_flutter_pdf/pdf.dart';
+import 'package:intl/intl.dart';
+import 'package:material_ui/material_ui.dart' show Color, Offset, Size;
+import 'package:pdf/pdf.dart' as pp;
+import 'package:pdfrx/pdfrx.dart' as rx;
 
 import '../models/annotation.dart';
-import 'local_fs.dart';
 import '../widgets/memo_painter.dart';
+import 'local_fs.dart';
+import 'pdf_edit/pdf_core.dart';
+import 'pdf_edit/pdf_file.dart';
+import 'pdf_edit/pdf_update.dart';
 
 /// 원본은 그대로 두고, 메모를 합친 새 파일(사본)의 내용을 만든다.
+///
+/// PDF: 메모를 오픈소스 pdf 부품으로 "덧그림 PDF"에 그린 뒤, 원본 페이지 위에 얹어
+/// 원본 끝에 덧붙인다(증분 저장). 원본의 선·글자는 그대로(벡터) 남는다.
 class CopyExporter {
-  /// 글자 메모용 한글 글꼴. PDF 안에 포함시켜서 어느 기기에서 열어도 똑같이 보인다.
+  /// 글자 메모용 한글 글꼴. 쓴 글자만 골라 PDF 안에 넣어서 어느 기기에서 열어도 똑같이 보인다.
   static const _fontAsset = 'assets/fonts/NanumGothic-Bold.ttf';
   static Uint8List? _fontBytes;
 
   /// PDF 원본 + 메모 → 새 PDF 바이트.
-  /// 원본의 글자·선은 그대로 유지되고(벡터), 메모가 그 위에 덧그려진다.
   static Future<Uint8List> pdfWithMemo(String sourcePath, DocumentMemo memo) async {
     final bytes = await LocalFs.readBytes(sourcePath);
     _fontBytes ??= (await rootBundle.load(_fontAsset)).buffer.asUint8List();
-    final doc = PdfDocument(inputBytes: bytes);
+    PdfFile file;
     try {
-      for (final index in memo.annotatedPages) {
-        if (index >= doc.pages.count) continue;
-        final page = doc.pages[index];
-        final pm = memo.pageIfAny(index)!;
-        final size = _visualSize(page);
-        final g = page.graphics;
-        g.save();
-        _applyRotation(g, page, size);
-        for (final s in pm.strokes) {
-          _drawStroke(g, size, s);
-        }
-        for (final m in pm.measures) {
-          _drawMeasure(g, size, m, pm.scale);
-        }
-        for (final n in pm.notes) {
-          _drawNote(g, size, n);
-        }
-        for (final pin in pm.pins) {
-          _drawPinMarker(g, size, pin);
-        }
-        g.restore();
-        // 핀 메모는 PC의 PDF 프로그램(Acrobat 등)에서도 핀 번호를 누르면 내용이 보이도록
-        // 동그라미 주석을 핀 자리에 정확히 겹치고, 주석 모양을 핀 그림(번호 포함)으로 넣는다.
-        // (스티커 메모 주석은 규격상 확대해도 크기가 그대로라 핀과 어긋나므로 동그라미 주석을 쓴다)
-        for (final pin in pm.pins) {
-          final v = Offset(pin.position.dx * size.width, pin.position.dy * size.height);
-          final u = _visualToPage(v, page.rotation, size);
-          final d = _pinSize(size);
-          final annot = PdfEllipseAnnotation(
-            Rect.fromCenter(center: u, width: d, height: d),
-            '[${pin.number}] ${pin.text}',
-            author: '현장 문서',
-            subject: '위치 메모 ${pin.number}',
-            color: _c(pin.color),
-            innerColor: _c(pin.color),
-            modifiedDate: pin.createdAt,
-            setAppearance: true,
-          );
-          annot.appearance.normal = PdfTemplate(d, d);
-          final tg = annot.appearance.normal.graphics!;
-          _applyRotation(tg, page, Size(d, d));
-          _drawPinShape(tg, Offset(d / 2, d / 2), d, pin);
-          page.annotations.add(annot);
-        }
-      }
-      return Uint8List.fromList(await doc.save());
+      file = PdfFile.parse(bytes);
+    } on PdfEncryptedException {
+      // 열기 암호 없이 권한만 잠긴 PDF: 잠금을 푼 사본에 메모를 합친다
+      file = PdfFile.parse(await _removeSecurity(bytes));
+    }
+    return mergeMemo(file, memo, _fontBytes!);
+  }
+
+  static Future<Uint8List> _removeSecurity(Uint8List bytes) async {
+    final doc = await rx.PdfDocument.openData(bytes);
+    try {
+      return await doc.encodePdf(removeSecurity: true);
     } finally {
-      doc.dispose();
+      await doc.dispose();
     }
   }
 
-  /// 화면에 보이는 방향 기준의 페이지 크기.
-  static Size _visualSize(PdfPage page) {
-    final s = page.size;
-    final r = page.rotation;
-    final swapped = r == PdfPageRotateAngle.rotateAngle90 || r == PdfPageRotateAngle.rotateAngle270;
-    return swapped ? Size(s.height, s.width) : s;
+  /// 읽어 둔 PDF에 메모를 합친다 (테스트에서도 씀).
+  static Future<Uint8List> mergeMemo(PdfFile file, DocumentMemo memo, Uint8List fontBytes) async {
+    final pages = file.pages();
+    final targets = [for (final i in memo.annotatedPages) if (i < pages.length) i];
+    if (targets.isEmpty) return file.bytes;
+
+    // 1) 덧그림 PDF: 메모 페이지마다 한 장 + 핀마다 핀 모양 한 장
+    final ov = pp.PdfDocument(compress: true);
+    final font = pp.PdfTtfFont(ov, ByteData.sublistView(fontBytes));
+    final plan = <(int pageIndex, List<PinNote> pins)>[];
+    for (final i in targets) {
+      final info = pages[i];
+      final vs = info.visualSize;
+      final size = Size(vs.w, vs.h);
+      final pm = memo.pageIfAny(i)!;
+      final page = pp.PdfPage(ov, pageFormat: pp.PdfPageFormat(size.width, size.height));
+      final g = page.getGraphics();
+      final d = _Draw(g, size, font);
+      for (final s in pm.strokes) {
+        d.stroke(s);
+      }
+      for (final m in pm.measures) {
+        d.measure(m, pm.scale);
+      }
+      for (final n in pm.notes) {
+        d.note(n);
+      }
+      for (final pin in pm.pins) {
+        d.pin(Offset(pin.position.dx * size.width, pin.position.dy * size.height), _pinSize(size), pin);
+      }
+      for (final pin in pm.pins) {
+        // 주석 모양: 흰 테두리가 잘리지 않게 핀보다 조금 크게
+        final ps = _pinSize(size), box = ps * _pinBox;
+        final pp2 = pp.PdfPage(ov, pageFormat: pp.PdfPageFormat(box, box));
+        _Draw(pp2.getGraphics(), Size(box, box), font).pin(Offset(box / 2, box / 2), ps, pin);
+      }
+      plan.add((i, pm.pins));
+    }
+    final overlay = PdfFile.parse(await ov.save());
+    final ovPages = OverlayPage.read(overlay);
+
+    // 2) 원본 끝에 덧붙이기
+    final up = PdfIncrementalUpdate(file);
+    final copier = PdfObjectCopier(overlay, up);
+    var k = 0;
+    for (final (i, pins) in plan) {
+      final info = pages[i];
+      final form = ovPages[k++].addAsForm(copier);
+      final vs = info.visualSize;
+      final m = info.visualToPage;
+      final annots = <PdfRef>[];
+      // 핀 메모는 PC의 PDF 프로그램(Acrobat 등)에서도 핀을 누르면 내용이 보이도록
+      // 동그라미 주석을 핀 자리에 겹치고, 주석 모양을 핀 그림(번호 포함)으로 넣는다.
+      for (final pin in pins) {
+        final ps = _pinSize(Size(vs.w, vs.h)) * _pinBox;
+        final ap = ovPages[k++].addAsForm(copier, matrix: _rotationMatrix(info.rotate, ps));
+        final u = pin.position.dx * vs.w, v = vs.h - pin.position.dy * vs.h;
+        final x = m[0] * u + m[2] * v + m[4], y = m[1] * u + m[3] * v + m[5];
+        final c = _rgb(pin.color);
+        annots.add(up.add(<String, Object?>{
+          'Type': const PdfName('Annot'),
+          'Subtype': const PdfName('Circle'),
+          'Rect': [x - ps / 2, y - ps / 2, x + ps / 2, y + ps / 2],
+          'Contents': PdfString.text('[${pin.number}] ${pin.text}'),
+          'T': PdfString.text('현장 문서'),
+          'Subj': PdfString.text('위치 메모 ${pin.number}'),
+          'NM': PdfString.ascii('fdv-pin-$i-${pin.number}'),
+          'M': PdfString.ascii('D:${DateFormat('yyyyMMddHHmmss').format(pin.createdAt)}'),
+          'C': c,
+          'IC': c,
+          'F': 4,
+          'P': info.ref,
+          'BS': {'W': 0},
+          'AP': {'N': ap},
+        }));
+      }
+      stampPage(up, info, form, annots);
+    }
+    return up.save();
   }
 
-  /// 회전된 페이지(도면 PDF에 흔함)에서도 화면에서 그린 위치와 맞도록 좌표계를 돌린다.
-  static void _applyRotation(PdfGraphics g, PdfPage page, Size visual) {
-    switch (page.rotation) {
-      case PdfPageRotateAngle.rotateAngle90:
-        g.translateTransform(0, visual.width);
-        g.rotateTransform(-90);
-      case PdfPageRotateAngle.rotateAngle180:
-        g.translateTransform(visual.width, visual.height);
-        g.rotateTransform(-180);
-      case PdfPageRotateAngle.rotateAngle270:
-        g.translateTransform(visual.height, 0);
-        g.rotateTransform(-270);
-      default:
-        break;
-    }
-  }
-
-  /// 화면 방향 좌표 → 회전 전 페이지 좌표 (주석 위치용)
-  static Offset _visualToPage(Offset v, PdfPageRotateAngle r, Size visual) {
-    switch (r) {
-      case PdfPageRotateAngle.rotateAngle90:
-        return Offset(v.dy, visual.width - v.dx);
-      case PdfPageRotateAngle.rotateAngle180:
-        return Offset(visual.width - v.dx, visual.height - v.dy);
-      case PdfPageRotateAngle.rotateAngle270:
-        return Offset(visual.height - v.dy, v.dx);
-      default:
-        return v;
-    }
-  }
+  /// 핀 모양(정사각형 d×d)을 회전된 페이지에서도 똑바로 보이게
+  static List<double>? _rotationMatrix(int rotate, double d) => switch (rotate) {
+        90 => [0, 1, -1, 0, d, 0],
+        180 => [-1, 0, 0, -1, d, d],
+        270 => [0, -1, 1, 0, 0, d],
+        _ => null,
+      };
 
   static double _pinSize(Size size) => (size.width * 0.03).clamp(10.0, 40.0);
+  static const _pinBox = 1.15;
 
-  static void _drawPinMarker(PdfGraphics g, Size size, PinNote pin) {
-    final c = Offset(pin.position.dx * size.width, pin.position.dy * size.height);
-    _drawPinShape(g, c, _pinSize(size), pin);
-  }
-
-  /// 번호가 적힌 동그라미. 페이지와 주석 모양에 같이 쓴다.
-  static void _drawPinShape(PdfGraphics g, Offset c, double d, PinNote pin) {
-    final circle = Rect.fromCenter(center: c, width: d, height: d);
-    g.drawEllipse(circle, pen: PdfPen(PdfColor(255, 255, 255), width: d * 0.1), brush: PdfSolidBrush(_c(pin.color)));
-    final font = PdfTrueTypeFont(_fontBytes!, d * 0.55);
-    g.drawString(
-      '${pin.number}',
-      font,
-      brush: PdfSolidBrush(PdfColor(255, 255, 255)),
-      bounds: circle,
-      format: PdfStringFormat(alignment: PdfTextAlignment.center, lineAlignment: PdfVerticalAlignment.middle),
-    );
-  }
-
-  static PdfColor _c(Color c) => PdfColor(
-        (c.r * 255).round(),
-        (c.g * 255).round(),
-        (c.b * 255).round(),
-      );
-
-  static void _drawStroke(PdfGraphics g, Size size, Stroke s) {
-    if (s.points.isEmpty) return;
-    final pen = PdfPen(
-      _c(s.color),
-      width: s.width * size.width,
-      lineCap: s.highlighter ? PdfLineCap.square : PdfLineCap.round,
-      lineJoin: PdfLineJoin.round,
-    );
-    final pts = s.points.map((o) => Offset(o.dx * size.width, o.dy * size.height)).toList();
-    if (pts.length == 1) pts.add(pts.first + const Offset(0.01, 0.01));
-    final path = PdfPath();
-    for (var i = 1; i < pts.length; i++) {
-      path.addLine(pts[i - 1], pts[i]);
-    }
-    if (s.highlighter) {
-      g.save();
-      g.setTransparency(0.35);
-      g.drawPath(path, pen: pen);
-      g.restore();
-    } else {
-      g.drawPath(path, pen: pen);
-    }
-  }
-
-  static void _drawMeasure(PdfGraphics g, Size size, Measure m, PageScale? scale) {
-    final pts = m.points.map((o) => Offset(o.dx * size.width, o.dy * size.height)).toList();
-    if (pts.length < 2) return;
-    final lw = (size.width * 0.0022).clamp(0.6, 4.0);
-    final pen = PdfPen(_c(m.color), width: lw, lineCap: PdfLineCap.round, lineJoin: PdfLineJoin.round);
-    if (m.kind == MeasureKind.area) {
-      g.save();
-      g.setTransparency(0.15);
-      g.drawPolygon(pts, brush: PdfSolidBrush(_c(m.color)));
-      g.restore();
-      g.drawPolygon(pts, pen: pen);
-    } else {
-      g.drawLine(pen, pts[0], pts[1]);
-      final d = pts[1] - pts[0];
-      if (d.distance > 0) {
-        final n = Offset(-d.dy, d.dx) / d.distance * lw * 5;
-        g.drawLine(pen, pts[0] - n, pts[0] + n);
-        g.drawLine(pen, pts[1] - n, pts[1] + n);
-      }
-    }
-    final text = MeasureMath.label(m, size.height / size.width, scale);
-    final fs = (size.width * 0.016).clamp(5.0, 60.0);
-    final font = PdfTrueTypeFont(_fontBytes!, fs);
-    final t = font.measureString(text);
-    final a = MeasureMath.labelAnchor(m);
-    final pad = fs * 0.3;
-    final box = Rect.fromCenter(
-      center: Offset(a.dx * size.width, a.dy * size.height),
-      width: t.width + pad * 2,
-      height: t.height + pad,
-    );
-    g.drawRectangle(
-      pen: PdfPen(_c(m.color), width: (fs * 0.08).clamp(0.3, 2.0)),
-      brush: PdfSolidBrush(PdfColor(255, 255, 255)),
-      bounds: box,
-    );
-    g.drawString(
-      text,
-      font,
-      brush: PdfSolidBrush(_c(m.color)),
-      bounds: box,
-      format: PdfStringFormat(alignment: PdfTextAlignment.center, lineAlignment: PdfVerticalAlignment.middle),
-    );
-  }
-
-  static void _drawNote(PdfGraphics g, Size size, TextNote n) {
-    final fontSize = n.fontSize * size.width;
-    final font = PdfTrueTypeFont(_fontBytes!, fontSize);
-    final maxW = TextNote.maxWidth * size.width;
-    final pad = fontSize * 0.35;
-    final measured = font.measureString(n.text, layoutArea: Size(maxW, 0));
-    final origin = Offset(n.position.dx * size.width, n.position.dy * size.height);
-    final box = Rect.fromLTWH(origin.dx, origin.dy, measured.width + pad * 2, measured.height + pad * 2);
-    g.drawRectangle(
-      pen: PdfPen(_c(n.color), width: (size.width * 0.0025).clamp(0.5, 3.0)),
-      brush: PdfSolidBrush(PdfColor(255, 248, 225)),
-      bounds: box,
-    );
-    g.drawString(
-      n.text,
-      font,
-      brush: PdfSolidBrush(_c(n.color)),
-      bounds: Rect.fromLTWH(origin.dx + pad, origin.dy + pad, maxW, measured.height + pad),
-    );
-  }
+  static List<double> _rgb(Color c) => [_r(c.r), _r(c.g), _r(c.b)];
+  static double _r(double v) => (v * 1000).round() / 1000;
 
   /// 사진 + 메모 → 새 PNG 바이트 (원본 해상도 유지).
   static Future<Uint8List> imageWithMemo(String sourcePath, DocumentMemo memo) async {
@@ -243,5 +155,176 @@ class CopyExporter {
     final out = await recorder.endRecording().toImage(img.width, img.height);
     final png = await out.toByteData(format: ui.ImageByteFormat.png);
     return png!.buffer.asUint8List();
+  }
+}
+
+/// 덧그림 PDF에 메모 그리기. 좌표는 화면처럼 왼쪽 위가 원점, PDF는 왼쪽 아래가 원점이라 뒤집는다.
+class _Draw {
+  _Draw(this.g, this.size, this.font);
+  final pp.PdfGraphics g;
+  final Size size;
+  final pp.PdfTtfFont font;
+
+  double _y(double y) => size.height - y;
+  Offset _p(Offset n) => Offset(n.dx * size.width, n.dy * size.height);
+
+  static pp.PdfColor _c(Color c) => pp.PdfColor(c.r, c.g, c.b);
+  static const _white = pp.PdfColor(1, 1, 1);
+
+  void _moveTo(Offset o) => g.moveTo(o.dx, _y(o.dy));
+  void _lineTo(Offset o) => g.lineTo(o.dx, _y(o.dy));
+
+  void _rect(double x, double y, double w, double h) => g.drawRect(x, _y(y + h), w, h);
+
+  void _alpha(double a, void Function() draw) {
+    g.saveContext();
+    g.setGraphicState(pp.PdfGraphicState(opacity: a));
+    draw();
+    g.restoreContext();
+  }
+
+  void stroke(Stroke s) {
+    if (s.points.isEmpty) return;
+    final pts = s.points.map(_p).toList();
+    if (pts.length == 1) pts.add(pts.first + const Offset(0.01, 0.01));
+    void draw() {
+      g
+        ..setStrokeColor(_c(s.color))
+        ..setLineWidth(s.width * size.width)
+        ..setLineCap(s.highlighter ? pp.PdfLineCap.square : pp.PdfLineCap.round)
+        ..setLineJoin(pp.PdfLineJoin.round);
+      _moveTo(pts.first);
+      for (final p in pts.skip(1)) {
+        _lineTo(p);
+      }
+      g.strokePath();
+    }
+
+    s.highlighter ? _alpha(0.35, draw) : draw();
+  }
+
+  void measure(Measure m, PageScale? scale) {
+    final pts = m.points.map(_p).toList();
+    if (pts.length < 2) return;
+    final lw = (size.width * 0.0022).clamp(0.6, 4.0);
+    final col = _c(m.color);
+    g
+      ..setStrokeColor(col)
+      ..setFillColor(col)
+      ..setLineWidth(lw)
+      ..setLineCap(pp.PdfLineCap.round)
+      ..setLineJoin(pp.PdfLineJoin.round);
+    if (m.kind == MeasureKind.area) {
+      void poly() {
+        _moveTo(pts.first);
+        for (final p in pts.skip(1)) {
+          _lineTo(p);
+        }
+        g.closePath();
+      }
+
+      _alpha(0.15, () {
+        poly();
+        g.fillPath();
+      });
+      poly();
+      g.strokePath();
+    } else {
+      _moveTo(pts[0]);
+      _lineTo(pts[1]);
+      final d = pts[1] - pts[0];
+      if (d.distance > 0) {
+        final n = Offset(-d.dy, d.dx) / d.distance * lw * 5;
+        _moveTo(pts[0] - n);
+        _lineTo(pts[0] + n);
+        _moveTo(pts[1] - n);
+        _lineTo(pts[1] + n);
+      }
+      g.strokePath();
+    }
+    final text = MeasureMath.label(m, size.height / size.width, scale);
+    final fs = (size.width * 0.016).clamp(5.0, 60.0);
+    final tw = font.stringMetrics(text).width * fs;
+    final th = (font.ascent - font.descent) * fs;
+    final pad = fs * 0.3;
+    final a = _p(MeasureMath.labelAnchor(m));
+    final bw = tw + pad * 2, bh = th + pad;
+    g
+      ..setFillColor(_white)
+      ..setStrokeColor(col)
+      ..setLineWidth((fs * 0.08).clamp(0.3, 2.0));
+    _rect(a.dx - bw / 2, a.dy - bh / 2, bw, bh);
+    g.fillAndStrokePath();
+    _text(text, fs, a.dx - tw / 2, a.dy, col, centerY: true);
+  }
+
+  void note(TextNote n) {
+    final fs = n.fontSize * size.width;
+    final maxW = TextNote.maxWidth * size.width;
+    final pad = fs * 0.35;
+    final lineH = fs * 1.3;
+    final lines = _wrap(n.text, fs, maxW);
+    final w = lines.map((l) => font.stringMetrics(l).width * fs).fold(0.0, (a, b) => a > b ? a : b);
+    final o = _p(n.position);
+    g
+      ..setFillColor(const pp.PdfColor(1, 248 / 255, 225 / 255))
+      ..setStrokeColor(_c(n.color))
+      ..setLineWidth((size.width * 0.0025).clamp(0.5, 3.0));
+    _rect(o.dx, o.dy, w + pad * 2, lines.length * lineH + pad * 2);
+    g.fillAndStrokePath();
+    for (var i = 0; i < lines.length; i++) {
+      // 줄 가운데에 글자 가운데를 맞춤 (화면의 줄 높이 1.3과 같게)
+      _text(lines[i], fs, o.dx + pad, o.dy + pad + lineH * (i + 0.5), _c(n.color), centerY: true);
+    }
+  }
+
+  void pin(Offset c, double d, PinNote pin) {
+    g
+      ..setFillColor(_c(pin.color))
+      ..setStrokeColor(_white)
+      ..setLineWidth(d * 0.1);
+    g.drawEllipse(c.dx, _y(c.dy), d / 2, d / 2);
+    g.fillAndStrokePath();
+    final t = '${pin.number}';
+    final fs = d * 0.55;
+    _text(t, fs, c.dx - font.stringMetrics(t).width * fs / 2, c.dy, _white, centerY: true);
+  }
+
+  /// [y]가 글자 가운데 높이(centerY) 또는 맨 위
+  void _text(String s, double fs, double x, double y, pp.PdfColor color, {bool centerY = false}) {
+    if (s.isEmpty) return;
+    final base = centerY ? y + (font.ascent + font.descent) / 2 * fs : y + font.ascent * fs;
+    g.setFillColor(color);
+    g.drawString(font, fs, s, x, _y(base));
+  }
+
+  /// 줄바꿈: 띄어쓰기 기준, 한 단어가 너무 길면 글자 단위로
+  List<String> _wrap(String text, double fs, double maxW) {
+    double width(String s) => font.stringMetrics(s).width * fs;
+    final out = <String>[];
+    for (final para in text.split('\n')) {
+      var line = '';
+      for (final word in para.split(' ')) {
+        final cand = line.isEmpty ? word : '$line $word';
+        if (width(cand) <= maxW) {
+          line = cand;
+          continue;
+        }
+        if (line.isNotEmpty) out.add(line);
+        line = '';
+        var w = word;
+        while (width(w) > maxW && w.length > 1) {
+          var k = w.length - 1;
+          while (k > 1 && width(w.substring(0, k)) > maxW) {
+            k--;
+          }
+          out.add(w.substring(0, k));
+          w = w.substring(k);
+        }
+        line = w;
+      }
+      out.add(line);
+    }
+    return out;
   }
 }
