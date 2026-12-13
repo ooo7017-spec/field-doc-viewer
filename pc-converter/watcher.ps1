@@ -1,5 +1,5 @@
 # 현장 문서 PDF 변환기 - 대기 프로그램
-# NAS 공유 폴더마다 있는 '.현장문서_PDF요청' 폴더를 5초마다 보고, 앱이 남긴 변환 요청을 처리한다.
+# NAS 공유 폴더마다 있는 '.현장문서_PDF요청' 폴더를 2초마다 보고, 앱이 남긴 변환 요청을 처리한다.
 $ErrorActionPreference = 'Stop'
 $Here = Split-Path -Parent $MyInvocation.MyCommand.Path
 . (Join-Path $Here 'lib.ps1')
@@ -22,6 +22,17 @@ $cfg = Get-Content -LiteralPath (Join-Path $Here 'config.json') -Raw -Encoding U
 $Nas = ([string]$cfg.nas).TrimEnd('\')
 $timeoutMin = 10; if ($cfg.timeoutMinutes) { $timeoutMin = [int]$cfg.timeoutMinutes }
 Log "변환기 시작 (NAS $Nas)"
+
+# 첫 변환이 빠르도록 ZWCAD를 미리 띄워 최소화해 둔다 (config.json의 prelaunchZwcad=false면 안 함)
+if ($cfg.prelaunchZwcad -ne $false -and -not (Get-Process -Name 'ZWCAD*' -ErrorAction SilentlyContinue)) {
+  try {
+    $zwPre = New-Object -ComObject 'ZWCAD.Application'
+    for ($i = 0; $i -lt 60; $i++) { try { $null = $zwPre.Documents.Count; break } catch { Start-Sleep -Seconds 1 } }
+    try { $zwPre.Visible = $true; $zwPre.WindowState = 2 } catch {}
+    [void][Runtime.InteropServices.Marshal]::ReleaseComObject($zwPre)
+    Log 'ZWCAD를 미리 띄워 둠 (최소화)'
+  } catch { Log "ZWCAD 미리 띄우기 실패(무시): $($_.Exception.Message)" }
+}
 
 function Get-Shares {
   if ($cfg.shares -and @($cfg.shares).Count -gt 0) { return @($cfg.shares) }
@@ -107,5 +118,5 @@ while ($true) {
       foreach ($r in $reqs) { Invoke-Request $r $q; $beatAt = [datetime]::MinValue }
     }
   } catch { Log "오류: $_" }
-  Start-Sleep -Seconds 5
+  Start-Sleep -Seconds 2
 }
