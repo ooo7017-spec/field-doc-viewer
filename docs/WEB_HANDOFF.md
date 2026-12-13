@@ -94,4 +94,5 @@
 
 - 엑셀 `.xlsx`: `lib/services/xlsx_reader.dart` + `lib/screens/excel_viewer_screen.dart` (보이는 칸만 그림). 옛날 `.xls`는 아직 안 됨.
 - 한글 `.hwp`(5.0)·`.hwpx`: `lib/services/hwp/` (복합 문서 읽기, 레코드 해석, 배포용 문서 AES-128 풀기) + `lib/screens/hwp_viewer_screen.dart`. 쪽 나눔 없이 이어서 보여주고, 표 높이는 내용에 맞춰 늘린다. 머리말·꼬리말·각주·도형·수식은 아직 안 보임. WMF 그림은 회색 칸.
+- 워드 `.docx`: `lib/services/docx_reader.dart` (한글 보기 화면 재사용). 파워포인트 `.pptx`: `lib/services/pptx_reader.dart` + `lib/screens/pptx_viewer_screen.dart` (자리표시자 위치·글자 크기는 레이아웃·마스터에서 물려받음, 도형 모양·차트는 안 보임). 옛날 .doc·.ppt는 아직 안 됨.
 - 시험 파일 `test/fixtures/work_report.hwp`는 hwp 크레이트(Apache-2.0)의 시험 파일.

@@ -307,7 +307,7 @@ class _DeviceTabState extends State<_DeviceTab> {
             if (mounted) setState(() {});
           },
           icon: const Icon(Icons.folder_open),
-          label: Text(LocalFs.isWeb ? '파일 열기 (도면 · PDF · 한글 · 엑셀 · 워드 · 사진)' : '기기에서 파일 열기 (PDF · 한글 · 엑셀 · 워드 · 사진)'),
+          label: Text(LocalFs.isWeb ? '파일 열기 (도면 · PDF · 한글 · 오피스 · 사진)' : '기기에서 파일 열기 (PDF · 한글 · 오피스 · 사진)'),
         ),
         if (LocalFs.isWeb) ...[
           const SizedBox(height: 12),

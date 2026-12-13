@@ -11,6 +11,7 @@ import 'cad_viewer_screen.dart';
 import 'dwg_flow.dart';
 import 'excel_viewer_screen.dart';
 import 'hwp_viewer_screen.dart';
+import 'pptx_viewer_screen.dart';
 import 'text_viewer_screen.dart';
 import 'viewer_screen.dart';
 
@@ -19,7 +20,7 @@ class OpenHelper {
   static const _viewable = {DocKind.pdf, DocKind.image, DocKind.text};
 
   /// 앱 안에서 바로 보는 형식인지 (도면 제외)
-  static bool _canView(String name) => _viewable.contains(kindOf(name)) || isExcelFile(name) || isHwpFile(name) || isDocxFile(name);
+  static bool _canView(String name) => _viewable.contains(kindOf(name)) || isExcelFile(name) || isHwpFile(name) || isDocxFile(name) || isPptxFile(name);
 
   /// 두 번 눌러 같은 파일을 동시에 받다가 깨지는 일을 막는다.
   static bool _busy = false;
@@ -124,7 +125,7 @@ class OpenHelper {
   }
 
   /// 기기 파일 고르기.
-  static const _deviceExts = ['pdf', 'dwg', 'jpg', 'jpeg', 'png', 'webp', 'txt', 'csv', 'log', 'md', 'ini', 'json', 'xml', 'lsp', 'scr', 'xlsx', 'xlsm', 'hwp', 'hwpx', 'docx'];
+  static const _deviceExts = ['pdf', 'dwg', 'jpg', 'jpeg', 'png', 'webp', 'txt', 'csv', 'log', 'md', 'ini', 'json', 'xml', 'lsp', 'scr', 'xlsx', 'xlsm', 'hwp', 'hwpx', 'docx', 'pptx'];
 
   static Future<void> pickFromDevice(BuildContext context) async {
     // 웹(아이폰): 확장자 제한을 걸면 DWG가 회색으로 막히는 경우가 있어 모든 파일을 보여준다.
@@ -199,7 +200,9 @@ class OpenHelper {
                   ? ExcelViewerScreen(document: d)
                   : isHwpFile(d.displayName) || isDocxFile(d.displayName)
                       ? HwpViewerScreen(document: d)
-                      : ViewerScreen(document: d, notice: notice),
+                      : isPptxFile(d.displayName)
+                          ? PptxViewerScreen(document: d)
+                          : ViewerScreen(document: d, notice: notice),
     ));
   }
 
@@ -213,6 +216,9 @@ class OpenHelper {
   /// 앱 안 워드 보기 (한글 보기 화면을 같이 쓴다). 옛날 .doc는 아직 안 됨
   static bool isDocxFile(String name) => p.extension(name).toLowerCase() == '.docx';
 
+  /// 앱 안 파워포인트 보기. 옛날 .ppt는 아직 안 됨
+  static bool isPptxFile(String name) => p.extension(name).toLowerCase() == '.pptx';
+
   static bool isExcelFile(String name) => const {'.xlsx', '.xlsm'}.contains(p.extension(name).toLowerCase());
 
   static Future<void> _explainUnsupported(BuildContext context, RemoteEntry e) {
@@ -223,7 +229,7 @@ class OpenHelper {
       DocKind.word =>
         '옛날 워드 형식(.doc)은 아직 바로 볼 수 없어요. 워드에서 .docx로 저장하면 열려요.\n\n같은 폴더에 같은 이름의 PDF가 있으면 그걸 열어드려요.',
       DocKind.ppt =>
-        '$label 파일 직접 보기는 준비 중이에요.\n\n지금은 같은 폴더에 같은 이름의 PDF가 있으면 그걸 열어드려요.',
+        '옛날 파워포인트 형식(.ppt)은 아직 바로 볼 수 없어요. 파워포인트에서 .pptx로 저장하면 열려요.\n\n같은 폴더에 같은 이름의 PDF가 있으면 그걸 열어드려요.',
       _ => '이 형식은 아직 열 수 없어요.',
     };
     return showDialog(
