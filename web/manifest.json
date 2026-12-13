@@ -1,6 +1,6 @@
 {
-    "name": "현장 문서",
-    "short_name": "현장문서",
+    "name": "EcoViewer",
+    "short_name": "EcoViewer",
     "start_url": ".",
     "scope": ".",
     "display": "standalone",
