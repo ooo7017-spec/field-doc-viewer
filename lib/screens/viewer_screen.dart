@@ -6,6 +6,7 @@ import 'package:pdfrx/pdfrx.dart';
 
 import '../models/annotation.dart';
 import '../models/file_item.dart';
+import '../services/image_decode.dart';
 import '../services/local_fs.dart';
 import '../services/memo_store.dart';
 import '../widgets/color_palette.dart';
@@ -92,9 +93,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
         }
         setState(() => _pdf = doc);
       } else {
-        final bytes = await LocalFs.readBytes(widget.document.localPath);
+        final bytes = await ImageDecode.displayable(
+            widget.document.displayName, await LocalFs.readBytes(widget.document.localPath));
         _imageBytes = bytes;
-        final img = await decodeImageFromList(bytes);
+        final img = await decodeImageFromList(bytes).catchError(
+            (Object _) => throw FormatException(ImageDecode.explain(widget.document.displayName)));
         if (!mounted) return;
         setState(() => _imageSize = Size(img.width.toDouble(), img.height.toDouble()));
         img.dispose();
@@ -126,6 +129,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   }
 
   String _describeOpenError(Object e) {
+    if (e is FormatException) return e.message;
     final s = '$e';
     if (s.contains('assword')) return '암호가 걸린 PDF는 아직 열 수 없어요.';
     if (s.contains('format') || s.contains('FPDF_ERR_FORMAT') || s.contains('corrupt')) {

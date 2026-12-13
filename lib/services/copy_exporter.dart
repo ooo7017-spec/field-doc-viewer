@@ -10,6 +10,7 @@ import 'package:pdfrx/pdfrx.dart' as rx;
 import '../models/annotation.dart';
 import '../models/memo_shape.dart';
 import '../widgets/memo_painter.dart';
+import 'image_decode.dart';
 import 'local_fs.dart';
 import 'pdf_edit/pdf_core.dart';
 import 'pdf_edit/pdf_file.dart';
@@ -147,7 +148,7 @@ class CopyExporter {
 
   /// 사진 + 메모 → 새 PNG 바이트 (원본 해상도 유지).
   static Future<Uint8List> imageWithMemo(String sourcePath, DocumentMemo memo) async {
-    final data = await LocalFs.readBytes(sourcePath);
+    final data = await ImageDecode.displayable(sourcePath, await LocalFs.readBytes(sourcePath));
     final codec = await ui.instantiateImageCodec(data);
     final frame = await codec.getNextFrame();
     final img = frame.image;

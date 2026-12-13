@@ -11,6 +11,12 @@ DocKind kindOf(String name) {
     case '.jpeg':
     case '.png':
     case '.webp':
+    case '.gif':
+    case '.bmp':
+    case '.heic':
+    case '.heif':
+    case '.tif':
+    case '.tiff':
       return DocKind.image;
     case '.txt':
     case '.csv':
