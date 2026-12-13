@@ -1,3 +1,5 @@
+import 'dart:async';
+import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
@@ -7,9 +9,20 @@ import 'package:shared_preferences/shared_preferences.dart';
 
 import '../cad/cad_loader.dart';
 import '../cad/cad_render.dart';
+import '../cad/cad_snap.dart';
 import '../cad/dwv.dart';
+import '../models/cad_memo.dart';
 import '../models/file_item.dart';
+import '../services/cad_exporter.dart';
+import '../services/cad_memo_store.dart';
 import '../services/nas_service.dart';
+import '../widgets/cad_memo_painter.dart';
+import '../widgets/color_palette.dart';
+import '../widgets/pin_widgets.dart' show askMemoText;
+import '../widgets/save_copy_sheet.dart';
+
+/// 메모·치수 도구
+enum _Tool { hand, distance, area, pin, text, pen, eraser }
 
 /// DWG 도면 보기 (확대·이동, 외부참조, 모델/배치 탭).
 class CadViewerScreen extends StatefulWidget {
@@ -26,10 +39,13 @@ class CadViewerScreen extends StatefulWidget {
 }
 
 class _CadView {
-  _CadView(this.picture, this.bounds, this.fitBounds);
+  _CadView(this.picture, this.bounds, this.fitBounds, [this.origin = Offset.zero]);
   final ui.Picture picture;
   final Rect bounds; // 그림 좌표 (y 위쪽)
   final Rect fitBounds; // 처음 보여줄 범위
+
+  /// 그림 좌표 (0,0)에 해당하는 도면 좌표 (도면 = 그림 + origin)
+  final Offset origin;
 }
 
 class _CadViewerScreenState extends State<CadViewerScreen> {
@@ -58,6 +74,30 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
   Offset _startFocal = Offset.zero;
   double _startTx = 0, _startTy = 0;
 
+  // ---------- 메모·치수 ----------
+  bool _memoMode = false;
+  _Tool _tool = _Tool.hand;
+  Color _color = const Color(0xFFE53935);
+  CadMemo _memo = CadMemo();
+  CadMemoStore? _store;
+  int _rev = 0;
+  final List<String> _undo = [];
+  Timer? _saveTimer, _nasTimer;
+  bool _nasErrorShown = false;
+  bool _dirty = false;
+
+  CadSnap? _snap;
+  bool _snapBuilding = false;
+  final List<Offset> _mPts = [];
+  Offset? _aim;
+  int? _aimKind;
+  CadItem? _drawing; // 그리는 중인 펜 선
+  bool _toolGesture = false; // 한 손가락 도구 동작 중 (확대·이동 아님)
+  Offset _downAt = Offset.zero;
+  bool _moved = false;
+
+  CadXform get _x => CadXform(_s, _tx, _ty, _view?.origin.dx ?? 0, _view?.origin.dy ?? 0);
+
   @override
   void initState() {
     super.initState();
@@ -67,6 +107,14 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
 
   @override
   void dispose() {
+    _saveTimer?.cancel();
+    _nasTimer?.cancel();
+    final store = _store;
+    if (store != null && _dirty) {
+      final m = _memo;
+      store.saveLocal(m).catchError((_) {});
+      if (store.nasPath != null) store.saveNas(m).catchError((_) => m);
+    }
     _renderer?.dispose();
     super.dispose();
   }
@@ -103,6 +151,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
         ..sort((a, b) => a.tabOrder.compareTo(b.tabOrder));
       setState(() {});
       debugPrint('도면 열기 ${sw.elapsedMilliseconds}ms');
+      _loadMemo();
       if (_missing.isNotEmpty && mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(
           content: Text('외부참조 ${_missing.length}개를 찾지 못해 빼고 보여드려요: ${_missing.join(', ')}'),
@@ -129,7 +178,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
       }
       final pic = r.topPicture(mb, b.left, b.top);
       final main = (r.mainBounds(doc, mb) ?? b).shift(Offset(-b.left, -b.top));
-      _view = _CadView(pic, Rect.fromLTWH(0, 0, b.width, b.height), main);
+      _view = _CadView(pic, Rect.fromLTWH(0, 0, b.width, b.height), main, Offset(b.left, b.top));
     } else {
       final l = _layouts[_tab];
       final paper = r.layoutPaperRect(l) ?? const Rect.fromLTWH(0, 0, 420, 297);
@@ -169,6 +218,8 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
     if (t == _tab) return;
     setState(() {
       _tab = t;
+      if (t >= 0) _memoMode = false;
+      _resetDraft();
       _rebuild();
       _fitPending = true;
     });
@@ -182,6 +233,18 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
         title: Text(widget.document.displayName, overflow: TextOverflow.ellipsis),
         actions: [
           if (_doc != null) ...[
+            if (_tab < 0)
+              IconButton(
+                tooltip: _memoMode ? '메모·치수 닫기' : '메모·치수',
+                isSelected: _memoMode,
+                icon: const Icon(Icons.straighten),
+                selectedIcon: const Icon(Icons.edit_off_outlined),
+                onPressed: () => setState(() {
+                  _memoMode = !_memoMode;
+                  _tool = _Tool.hand;
+                  _resetDraft();
+                }),
+              ),
             IconButton(
               tooltip: '전체 보기',
               icon: const Icon(Icons.fit_screen),
@@ -215,8 +278,10 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
       ),
       body: Column(
         children: [
+          if (_memoMode && _doc != null) _hintBar(),
           Expanded(child: ColoredBox(color: bg, child: _body())),
-          if (_doc != null && _layouts.isNotEmpty) _tabs(),
+          if (_memoMode && _doc != null) _memoBar(),
+          if (_doc != null && _layouts.isNotEmpty && !_memoMode) _tabs(),
         ],
       ),
     );
@@ -266,15 +331,44 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
           }
         },
         child: GestureDetector(
-          onDoubleTapDown: (d) => _startFocal = d.localPosition,
-          onDoubleTap: () => _zoomAt(_startFocal, 2),
+          onDoubleTapDown: _memoMode && _tool != _Tool.hand ? null : (d) => _startFocal = d.localPosition,
+          onDoubleTap: _memoMode && _tool != _Tool.hand ? null : () => _zoomAt(_startFocal, 2),
+          onTapUp: (d) => _onTap(d.localPosition),
           onScaleStart: (d) {
             _startS = _s;
             _startFocal = d.localFocalPoint;
             _startTx = _tx;
             _startTy = _ty;
+            _toolGesture = false;
+            if (_memoMode && d.pointerCount == 1 && _isDragTool) {
+              _toolGesture = true;
+              _downAt = d.localFocalPoint;
+              _moved = false;
+              _toolDragStart(d.localFocalPoint);
+            }
+          },
+          onScaleEnd: (d) {
+            if (_toolGesture) {
+              _toolGesture = false;
+              _toolDragEnd();
+            }
           },
           onScaleUpdate: (d) {
+            if (_toolGesture) {
+              if (d.pointerCount > 1) {
+                // 두 손가락이 되면 그리던 것을 멈추고 확대·이동으로
+                _toolGesture = false;
+                _cancelDrag();
+                _startS = _s;
+                _startFocal = d.localFocalPoint;
+                _startTx = _tx;
+                _startTy = _ty;
+                return;
+              }
+              if ((d.localFocalPoint - _downAt).distance > 8) _moved = true;
+              _toolDragUpdate(d.localFocalPoint);
+              return;
+            }
             final ns = (_startS * d.scale).clamp(1e-9, 1e9);
             final k = ns / _startS;
             setState(() {
@@ -287,6 +381,14 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
           child: CustomPaint(
             size: size,
             painter: _CadPainter(v.picture, _s, _tx, _ty),
+            foregroundPainter: _tab < 0
+                ? CadMemoPainter(
+                    memo: _memo,
+                    x: _x,
+                    revision: _rev,
+                    draft: _draftView(),
+                  )
+                : null,
           ),
         ),
       );
@@ -343,6 +445,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
               trailing: TextButton(
                 onPressed: () {
                   setSheet(() => _hidden.clear());
+                  _snap = null;
                   setState(_rebuild);
                 },
                 child: const Text('모두 켜기'),
@@ -360,6 +463,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
                     title: Text(k, overflow: TextOverflow.ellipsis),
                     onChanged: (v) {
                       setSheet(() => v == true ? _hidden.remove(k) : _hidden.add(k));
+                      _snap = null;
                       setState(_rebuild);
                     },
                   );
@@ -369,6 +473,516 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
           ]),
         );
       }),
+    );
+  }
+  // =================== 메모·치수 ===================
+
+  Future<void> _loadMemo() async {
+    final store = CadMemoStore(widget.document, widget.document.fromNas ? widget.nas : null);
+    _store = store;
+    final m = await store.load();
+    if (!mounted) return;
+    setState(() {
+      _memo = CadMemo.merge(_memo, m);
+      _rev++;
+    });
+    if (store.lastNasError != null && store.nasPath != null) _nasError(store.lastNasError!);
+  }
+
+  void _nasError(String e) {
+    if (_nasErrorShown || !mounted) return;
+    _nasErrorShown = true;
+    ScaffoldMessenger.of(context).showSnackBar(SnackBar(
+      content: Text('NAS 메모 파일을 읽거나 저장하지 못했어요. 메모는 이 기기에 저장돼요. ($e)'),
+      duration: const Duration(seconds: 6),
+    ));
+  }
+
+  bool get _isDragTool => _tool == _Tool.pen || _tool == _Tool.distance || _tool == _Tool.area;
+
+  /// 바꾸기 전 상태를 되돌리기 목록에 넣는다
+  void _pushUndo() {
+    _undo.add(jsonEncode(_memo.toJson()));
+    if (_undo.length > 60) _undo.removeAt(0);
+  }
+
+  void _changed() {
+    _dirty = true;
+    setState(() => _rev++);
+    final store = _store;
+    if (store == null) return;
+    _saveTimer?.cancel();
+    _saveTimer = Timer(const Duration(milliseconds: 800), () {
+      _saveTimer = null;
+      store.saveLocal(_memo).catchError((_) {});
+    });
+    if (store.nasPath != null) {
+      _nasTimer?.cancel();
+      _nasTimer = Timer(const Duration(seconds: 3), () async {
+        _nasTimer = null;
+        try {
+          final merged = await store.saveNas(_memo);
+          if (!mounted) return;
+          // 다른 기기에서 그사이 남긴 메모가 있으면 화면에도 보여 준다
+          if (merged.items.length != _memo.items.length) {
+            setState(() {
+              _memo = merged;
+              _rev++;
+            });
+          }
+        } catch (e) {
+          _nasError('$e');
+        }
+      });
+    }
+  }
+
+  void _undoLast() {
+    if (_undo.isEmpty) return;
+    final snap = CadMemo.fromJson(jsonDecode(_undo.removeLast()) as Map<String, dynamic>);
+    final cur = _memo;
+    final out = CadMemo()..deleted.addAll(cur.deleted);
+    final snapIds = snap.items.map((e) => e.id).toSet();
+    // 되돌리면서 사라지는 메모는 지운 것으로 남긴다 (다른 기기와 합칠 때 되살아나지 않게)
+    for (final e in cur.items) {
+      if (!snapIds.contains(e.id)) out.deleted.add(e.id);
+    }
+    for (final e in snap.items) {
+      if (out.deleted.contains(e.id)) {
+        // 지웠다가 되살린 메모는 새 번호로
+        final j = e.toJson()..['id'] = CadItem.newId();
+        out.items.add(CadItem.fromJson(j));
+      } else {
+        out.items.add(e);
+      }
+    }
+    _memo = out;
+    _resetDraft();
+    _changed();
+  }
+
+  void _resetDraft() {
+    _mPts.clear();
+    _aim = null;
+    _aimKind = null;
+    _drawing = null;
+  }
+
+  CadDraft? _draftView() {
+    if (!_memoMode) return null;
+    if (_drawing != null) return null;
+    if (_tool != _Tool.distance && _tool != _Tool.area) return null;
+    if (_mPts.isEmpty && _aim == null) return null;
+    return CadDraft(
+      kind: _tool == _Tool.distance ? CadItemKind.distance : CadItemKind.area,
+      points: List.of(_mPts),
+      aim: _aim,
+      aimKind: _aimKind,
+      color: _color,
+    );
+  }
+
+  Future<void> _ensureSnap() async {
+    if (_snap != null || _snapBuilding || _doc == null) return;
+    setState(() => _snapBuilding = true);
+    await Future<void>.delayed(const Duration(milliseconds: 30));
+    try {
+      final sw = Stopwatch()..start();
+      _snap = CadSnap.build(_doc!, hiddenLayers: {..._hidden});
+      debugPrint('스냅 점 ${_snap!.pointCount}개 ${sw.elapsedMilliseconds}ms');
+    } catch (e) {
+      debugPrint('스냅 준비 실패: $e');
+    }
+    if (mounted) setState(() => _snapBuilding = false);
+  }
+
+  /// 화면 점 → 도면 점. 근처에 선 끝점·중점·중심이 있으면 그 점에 붙인다.
+  (Offset, int?) _snapAt(Offset screen) {
+    final w = _x.toWorld(screen);
+    final hit = _snap?.nearest(w, 22 / _s);
+    if (hit == null) return (w, null);
+    return (hit.point, hit.kind);
+  }
+
+  static const _aimLift = Offset(0, 70); // 끌 때는 손가락 위쪽에 십자선
+
+  void _toolDragStart(Offset p) {
+    if (_tool == _Tool.pen) {
+      _drawing = CadItem(id: CadItem.newId(), kind: CadItemKind.stroke, points: [_x.toWorld(p)], color: _color, size: 3 / _s);
+      setState(() {});
+    } else {
+      final (w, k) = _snapAt(p - _aimLift);
+      setState(() {
+        _aim = w;
+        _aimKind = k;
+      });
+    }
+  }
+
+  void _toolDragUpdate(Offset p) {
+    if (_tool == _Tool.pen) {
+      final d = _drawing;
+      if (d == null) return;
+      final w = _x.toWorld(p);
+      if ((_x.toScreen(d.points.last) - p).distance >= 2) {
+        d.points.add(w);
+        setState(() => _rev++);
+      }
+      if (!_memo.items.contains(d) && d.points.length == 2) {
+        _pushUndo();
+        _memo.add(d);
+      }
+    } else {
+      final (w, k) = _snapAt(p - _aimLift);
+      setState(() {
+        _aim = w;
+        _aimKind = k;
+      });
+    }
+  }
+
+  void _toolDragEnd() {
+    if (_tool == _Tool.pen) {
+      final d = _drawing;
+      _drawing = null;
+      if (d != null && _memo.items.contains(d)) _changed();
+      return;
+    }
+    if (!_moved) {
+      // 끌지 않았으면 탭으로 처리 (onTapUp이 받음)
+      setState(() => _aim = null);
+      return;
+    }
+    final a = _aim;
+    if (a != null) _addMeasurePoint(a);
+  }
+
+  void _cancelDrag() {
+    if (_tool == _Tool.pen) {
+      final d = _drawing;
+      _drawing = null;
+      if (d != null && _memo.items.contains(d)) {
+        _memo.items.remove(d);
+        if (_undo.isNotEmpty) _undo.removeLast();
+      }
+    }
+    setState(() => _aim = null);
+  }
+
+  void _addMeasurePoint(Offset w) {
+    if (_tool == _Tool.distance) {
+      _mPts.add(w);
+      if (_mPts.length == 2) {
+        if ((_mPts[1] - _mPts[0]).distance > 0) {
+          _pushUndo();
+          _memo.add(CadItem(id: CadItem.newId(), kind: CadItemKind.distance, points: List.of(_mPts), color: _color));
+          _mPts.clear();
+          _aim = null;
+          _changed();
+          return;
+        }
+        _mPts.removeLast();
+      }
+    } else if (_tool == _Tool.area) {
+      if (_mPts.length >= 3 && (_x.toScreen(_mPts.first) - _x.toScreen(w)).distance < 18) {
+        _finishArea();
+        return;
+      }
+      _mPts.add(w);
+    }
+    setState(() => _aim = null);
+  }
+
+  void _finishArea() {
+    if (_mPts.length >= 3) {
+      _pushUndo();
+      _memo.add(CadItem(id: CadItem.newId(), kind: CadItemKind.area, points: List.of(_mPts), color: _color));
+      _mPts.clear();
+      _aim = null;
+      _changed();
+    } else {
+      setState(_resetDraft);
+    }
+  }
+
+  CadItem? _pinAt(Offset screen) {
+    for (final e in _memo.items.reversed) {
+      if (e.kind != CadItemKind.pin) continue;
+      final tip = _x.toScreen(e.points.first);
+      final head = tip - const Offset(0, 23);
+      if ((head - screen).distance < 20 || (tip - screen).distance < 12) return e;
+    }
+    return null;
+  }
+
+  CadItem? _itemAt(Offset screen) {
+    final pin = _pinAt(screen);
+    if (pin != null) return pin;
+    CadItem? best;
+    var bestD = 22.0;
+    for (final e in _memo.items) {
+      final pts = e.points.map(_x.toScreen).toList();
+      double d = double.infinity;
+      switch (e.kind) {
+        case CadItemKind.text:
+          d = (pts.first - screen).distance;
+          final fs = (e.size * _s).clamp(7.0, 400.0);
+          final box = Rect.fromLTWH(pts.first.dx, pts.first.dy, fs * e.text.length * 0.9, fs * 1.3);
+          if (box.inflate(6).contains(screen)) d = 0;
+        case CadItemKind.pin:
+          continue;
+        default:
+          final closed = e.kind == CadItemKind.area;
+          for (var i = 0; i + 1 < pts.length || (closed && i < pts.length); i++) {
+            final a = pts[i], b = pts[(i + 1) % pts.length];
+            d = math.min(d, _distToSeg(screen, a, b));
+          }
+          if (pts.length == 1) d = (pts.first - screen).distance;
+      }
+      if (d < bestD) {
+        bestD = d;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  static double _distToSeg(Offset p, Offset a, Offset b) {
+    final ab = b - a;
+    final len2 = ab.dx * ab.dx + ab.dy * ab.dy;
+    if (len2 == 0) return (p - a).distance;
+    final t = (((p.dx - a.dx) * ab.dx + (p.dy - a.dy) * ab.dy) / len2).clamp(0.0, 1.0);
+    return (p - (a + ab * t)).distance;
+  }
+
+  Future<void> _onTap(Offset p) async {
+    if (_tab >= 0) return;
+    // 핀은 어느 도구에서든 누르면 열린다 (지우개 제외)
+    if (_tool != _Tool.eraser) {
+      final pin = _pinAt(p);
+      if (pin != null) {
+        await _openPin(pin);
+        return;
+      }
+    }
+    if (!_memoMode) return;
+    switch (_tool) {
+      case _Tool.hand:
+      case _Tool.pen:
+        break;
+      case _Tool.distance:
+      case _Tool.area:
+        final (w, _) = _snapAt(p);
+        _addMeasurePoint(w);
+      case _Tool.pin:
+        final w = _x.toWorld(p);
+        final text = await askMemoText(context, title: '위치 메모 ${_memo.nextPinNumber}');
+        if (text == null || text.trim().isEmpty || !mounted) return;
+        _pushUndo();
+        _memo.add(CadItem(
+            id: CadItem.newId(), kind: CadItemKind.pin, points: [w], color: _color, text: text.trim(), number: _memo.nextPinNumber));
+        _changed();
+      case _Tool.text:
+        final w = _x.toWorld(p);
+        final text = await askMemoText(context, title: '글자 메모');
+        if (text == null || text.trim().isEmpty || !mounted) return;
+        _pushUndo();
+        _memo.add(CadItem(id: CadItem.newId(), kind: CadItemKind.text, points: [w], color: _color, text: text.trim(), size: 16 / _s));
+        _changed();
+      case _Tool.eraser:
+        final hit = _itemAt(p);
+        if (hit == null) return;
+        _pushUndo();
+        _memo.remove(hit);
+        _changed();
+    }
+  }
+
+  Future<void> _openPin(CadItem pin) async {
+    final act = await showDialog<String>(
+      context: context,
+      builder: (ctx) => AlertDialog(
+        backgroundColor: const Color(0xFFFFF6C7),
+        title: Row(children: [
+          CircleAvatar(
+            radius: 14,
+            backgroundColor: pin.color,
+            child: Text('${pin.number}', style: const TextStyle(color: Colors.white, fontSize: 13, fontWeight: FontWeight.w800)),
+          ),
+          const SizedBox(width: 10),
+          const Text('위치 메모', style: TextStyle(fontSize: 18)),
+        ]),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 320),
+          child: SingleChildScrollView(child: SelectableText(pin.text, style: const TextStyle(fontSize: 17, height: 1.5))),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(ctx, 'delete'), child: const Text('삭제', style: TextStyle(color: Color(0xFFB3261E)))),
+          TextButton(onPressed: () => Navigator.pop(ctx, 'edit'), child: const Text('수정')),
+          FilledButton(onPressed: () => Navigator.pop(ctx), child: const Text('닫기')),
+        ],
+      ),
+    );
+    if (!mounted) return;
+    if (act == 'delete') {
+      _pushUndo();
+      _memo.remove(pin);
+      _changed();
+    } else if (act == 'edit') {
+      final t = await askMemoText(context, title: '위치 메모 ${pin.number}', initial: pin.text);
+      if (t == null || t.trim().isEmpty || !mounted) return;
+      _pushUndo();
+      // 다른 기기와 합칠 때 새 내용이 이기도록 새 번호로 바꿔 넣는다
+      _memo.remove(pin);
+      _memo.add(CadItem(
+          id: CadItem.newId(), kind: CadItemKind.pin, points: pin.points, color: pin.color, text: t.trim(), number: pin.number));
+      _changed();
+    }
+  }
+
+  void _selectTool(_Tool t) {
+    setState(() {
+      _tool = t;
+      _resetDraft();
+    });
+    if (t == _Tool.distance || t == _Tool.area) _ensureSnap();
+  }
+
+  Future<void> _saveCopy() async {
+    final doc = _doc, v = _view;
+    if (doc == null || v == null || _size.isEmpty) return;
+    final x = _x;
+    final size = _size;
+    final memo = _memo.copy();
+    await showSaveCopySheet(
+      context,
+      widget.document,
+      null,
+      pdfBuilder: () => CadExporter.pdf(
+        doc: doc,
+        hiddenLayers: {..._hidden},
+        block: doc.drawing.modelBlock,
+        x: x,
+        viewSize: size,
+        memo: memo,
+        title: widget.document.displayName,
+      ),
+    );
+  }
+
+  String get _hint {
+    if (_snapBuilding) return '도면의 점을 준비하는 중…';
+    switch (_tool) {
+      case _Tool.hand:
+        return '손: 도면 이동·확대. 핀을 누르면 메모가 열려요.';
+      case _Tool.distance:
+        return _mPts.isEmpty
+            ? '거리: 첫 점을 누르세요. 끌면 손가락 위 십자선으로 맞춰요. 초록 □끝점 △중점 ○중심에 붙어요.'
+            : '거리: 두 번째 점을 누르세요.';
+      case _Tool.area:
+        return _mPts.length < 3 ? '면적: 꼭짓점을 차례로 누르세요 (${_mPts.length}개).' : '면적: 더 누르거나 첫 점을 누르면/완료를 누르면 끝나요.';
+      case _Tool.pin:
+        return '핀: 메모를 붙일 곳을 누르세요.';
+      case _Tool.text:
+        return '글자: 글자를 넣을 곳을 누르세요.';
+      case _Tool.pen:
+        return '펜: 한 손가락으로 그리고, 두 손가락으로 이동·확대해요.';
+      case _Tool.eraser:
+        return '지우개: 지울 메모·치수를 누르세요.';
+    }
+  }
+
+  Widget _hintBar() {
+    final nas = _store?.nasPath != null;
+    return Material(
+      color: const Color(0xFFEEF3FC),
+      child: Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+        child: Row(children: [
+          Expanded(child: Text(_hint, style: const TextStyle(fontSize: 13, color: Color(0xFF16202B)))),
+          if (_tool == _Tool.area && _mPts.isNotEmpty) ...[
+            TextButton(onPressed: () => setState(_resetDraft), child: const Text('취소')),
+            FilledButton(onPressed: _mPts.length >= 3 ? _finishArea : null, child: const Text('완료')),
+          ],
+          const SizedBox(width: 6),
+          Tooltip(
+            message: nas ? 'NAS에 같이 저장돼서 다른 기기에서도 보여요' : '이 기기에만 저장돼요',
+            child: Icon(nas ? Icons.cloud_done_outlined : Icons.phone_android, size: 18, color: const Color(0xFF3D4A57)),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _memoBar() {
+    Widget tool(_Tool t, IconData icon, String label) {
+      final on = _tool == t;
+      return Padding(
+        padding: const EdgeInsets.symmetric(horizontal: 2),
+        child: Tooltip(
+          message: label,
+          child: InkWell(
+            borderRadius: BorderRadius.circular(10),
+            onTap: () => _selectTool(t),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              decoration: BoxDecoration(
+                color: on ? const Color(0xFF185FA5) : null,
+                borderRadius: BorderRadius.circular(10),
+              ),
+              child: Column(mainAxisSize: MainAxisSize.min, children: [
+                Icon(icon, color: on ? Colors.white : const Color(0xFF16202B)),
+                Text(label, style: TextStyle(fontSize: 11, color: on ? Colors.white : const Color(0xFF16202B))),
+              ]),
+            ),
+          ),
+        ),
+      );
+    }
+
+    return Material(
+      elevation: 6,
+      child: SafeArea(
+        top: false,
+        child: SizedBox(
+          height: 60,
+          child: ListView(
+            scrollDirection: Axis.horizontal,
+            padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 4),
+            children: [
+              tool(_Tool.hand, Icons.pan_tool_outlined, '손'),
+              tool(_Tool.distance, Icons.straighten, '거리'),
+              tool(_Tool.area, Icons.pentagon_outlined, '면적'),
+              tool(_Tool.pin, Icons.push_pin_outlined, '핀'),
+              tool(_Tool.text, Icons.text_fields, '글자'),
+              tool(_Tool.pen, Icons.edit_outlined, '펜'),
+              tool(_Tool.eraser, Icons.auto_fix_normal_outlined, '지우개'),
+              const VerticalDivider(width: 12),
+              IconButton(
+                tooltip: '색',
+                onPressed: () async {
+                  final c = await showColorPalette(context, current: _color);
+                  if (c != null) setState(() => _color = c);
+                },
+                icon: Container(
+                  width: 24,
+                  height: 24,
+                  decoration: BoxDecoration(color: _color, shape: BoxShape.circle, border: Border.all(color: Colors.black26)),
+                ),
+              ),
+              IconButton(tooltip: '되돌리기', onPressed: _undo.isEmpty ? null : _undoLast, icon: const Icon(Icons.undo)),
+              Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 4, vertical: 6),
+                child: FilledButton.icon(
+                  onPressed: _saveCopy,
+                  icon: const Icon(Icons.picture_as_pdf_outlined, size: 18),
+                  label: const Text('사본 저장'),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
