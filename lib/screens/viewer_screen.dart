@@ -8,6 +8,7 @@ import '../models/annotation.dart';
 import '../models/file_item.dart';
 import '../services/local_fs.dart';
 import '../services/memo_store.dart';
+import '../services/pdf_passwords.dart';
 import '../widgets/color_palette.dart';
 import '../widgets/measure_draft.dart';
 import '../widgets/memo_layer.dart';
@@ -111,21 +112,36 @@ class _ViewerScreenState extends State<ViewerScreen> {
   }
 
   /// PDF 열기. 기기가 바쁠 때 가끔 실패하는 경우가 있어 한 번 더 시도한다.
+  /// 암호가 걸린 PDF면 암호 입력 창을 띄우고, 맞은 암호는 앱이 켜져 있는 동안 기억한다.
   Future<PdfDocument> _openPdfWithRetry(String path) async {
-    if (LocalFs.isWeb) {
-      return PdfDocument.openData(await LocalFs.readBytes(path), sourceName: path);
+    final asker = PdfPasswords.asker(context, path, fileName: widget.document.displayName);
+    Future<PdfDocument> open() async {
+      if (LocalFs.isWeb) {
+        return PdfDocument.openData(await LocalFs.readBytes(path), sourceName: path, passwordProvider: asker.call);
+      }
+      return PdfDocument.openFile(path, passwordProvider: asker.call);
     }
+
+    PdfDocument doc;
     try {
-      return await PdfDocument.openFile(path);
+      doc = await open();
+    } on PdfPasswordException {
+      rethrow; // 취소했으면 다시 묻지 않는다
     } catch (_) {
+      if (LocalFs.isWeb) rethrow;
       await Future<void>.delayed(const Duration(milliseconds: 400));
-      return PdfDocument.openFile(path);
+      doc = await open();
     }
+    final pw = asker.lastTried;
+    if (pw != null && pw.isNotEmpty) PdfPasswords.remember(path, pw);
+    return doc;
   }
 
   String _describeOpenError(Object e) {
     final s = '$e';
-    if (s.contains('assword')) return '암호가 걸린 PDF는 아직 열 수 없어요.';
+    if (e is PdfPasswordException || s.contains('assword')) {
+      return '암호를 입력하지 않아 열지 않았어요.\n다시 열면 암호를 입력할 수 있어요.';
+    }
     if (s.contains('format') || s.contains('FPDF_ERR_FORMAT') || s.contains('corrupt')) {
       return '파일이 손상되었거나 끝까지 받지 못했어요.\nNAS 목록에서 다시 열어 주세요.';
     }
