@@ -608,11 +608,8 @@ class _WideHomeState extends State<_WideHome> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 14, 8, 10),
           child: Row(children: [
-            Image.asset('assets/brand/ecoviewer_logo.png', width: 32, height: 32, filterQuality: FilterQuality.medium),
-            const SizedBox(width: 10),
-            const Expanded(
-              child: Text('EcoViewer', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF16202B))),
-            ),
+            const SizedBox(width: 4),
+            const Expanded(child: EcoViewerWordmark()),
             IconButton(tooltip: '백업 · 이사', icon: const Icon(Icons.move_up_outlined, size: 20), onPressed: widget.onBackup),
             IconButton(tooltip: 'NAS 설정', icon: const Icon(Icons.settings_outlined, size: 20), onPressed: widget.onSettings),
             IconButton(
@@ -734,6 +731,25 @@ class _PaneWelcome extends StatelessWidget {
           ]),
         ),
       ),
+    );
+  }
+}
+
+/// 글씨만으로 된 EcoViewer 로고: "Eco"는 초록, "Viewer"는 남색
+class EcoViewerWordmark extends StatelessWidget {
+  const EcoViewerWordmark({super.key, this.size = 21});
+  final double size;
+
+  @override
+  Widget build(BuildContext context) {
+    final base = TextStyle(fontSize: size, fontWeight: FontWeight.w800, letterSpacing: -0.4, height: 1.1);
+    return Text.rich(
+      TextSpan(children: [
+        TextSpan(text: 'Eco', style: base.copyWith(color: const Color(0xFF17A06B))),
+        TextSpan(text: 'Viewer', style: base.copyWith(color: const Color(0xFF16202B))),
+      ]),
+      maxLines: 1,
+      overflow: TextOverflow.clip,
     );
   }
 }
