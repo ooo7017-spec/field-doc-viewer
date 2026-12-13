@@ -48,9 +48,6 @@ dependencies:
   crypto: ^3.0.8
   cp949_codec: ^1.0.2
   ffi: ^2.1.0
-  # 웹(아이폰·아이패드) 버전: 브라우저 저장소·공유 시트
-  web: ^1.1.0
-  http_parser: ^4.1.0
 
 dev_dependencies:
   flutter_test:

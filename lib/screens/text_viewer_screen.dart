@@ -4,7 +4,7 @@ import 'package:cp949_codec/cp949_codec.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/file_item.dart';
-import '../platform/local_fs.dart';
+import '../services/local_fs.dart';
 
 /// TXT 문서 보기. UTF-8과 한글 윈도우 형식(CP949/EUC-KR)을 모두 읽는다.
 class TextViewerScreen extends StatefulWidget {

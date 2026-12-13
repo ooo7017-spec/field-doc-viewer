@@ -4,7 +4,6 @@ import 'package:flutter_secure_storage/flutter_secure_storage.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../models/file_item.dart';
-import '../platform/local_fs.dart';
 
 /// NAS 접속 정보.
 class NasSettings {
@@ -95,11 +94,9 @@ class AppStore {
   Future<void> addRecent(OpenedDocument d) async {
     final list = recent()..removeWhere((e) => e.localPath == d.localPath);
     list.insert(0, d);
-    final kept = list.take(_maxRecent).toList();
-    await _prefs.setStringList(_kRecent, kept.map((e) => jsonEncode(e.toJson())).toList());
-    // 웹: 최근 목록에서 빠진 내려받은 파일은 브라우저 저장소에서 지운다 (안드로이드는 아무것도 안 함)
-    try {
-      await LocalFs.prune(kept.map((e) => e.localPath).toSet());
-    } catch (_) {}
+    await _prefs.setStringList(
+      _kRecent,
+      list.take(_maxRecent).map((e) => jsonEncode(e.toJson())).toList(),
+    );
   }
 }

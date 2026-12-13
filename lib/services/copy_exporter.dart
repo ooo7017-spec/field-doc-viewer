@@ -6,7 +6,7 @@ import 'package:material_ui/material_ui.dart' show Color, Offset, Rect, Size;
 import 'package:syncfusion_flutter_pdf/pdf.dart';
 
 import '../models/annotation.dart';
-import '../platform/local_fs.dart';
+import 'local_fs.dart';
 import '../widgets/memo_painter.dart';
 
 /// 원본은 그대로 두고, 메모를 합친 새 파일(사본)의 내용을 만든다.

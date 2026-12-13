@@ -1,4 +1,4 @@
-# 현장 문서 PDF 변환기 설치 (사무실 PC, ZWCAD 설치된 윈도우)
+﻿# 현장 문서 PDF 변환기 설치 (사무실 PC, ZWCAD 설치된 윈도우)
 param([switch]$Uninstall, [switch]$Status, [switch]$Stop)
 $ErrorActionPreference = 'Stop'
 $Src = Split-Path -Parent $MyInvocation.MyCommand.Path
@@ -55,7 +55,7 @@ else {
 Say '[2/6] 프로그램 복사'
 Stop-Watcher
 New-Item -ItemType Directory -Path $Dst -Force | Out-Null
-foreach ($f in @('lib.ps1', 'convert-one.ps1', 'watcher.ps1', 'install.ps1', 'dialog-watch.ps1')) {
+foreach ($f in @('lib.ps1', 'convert-one.ps1', 'watcher.ps1', 'install.ps1', 'dialog-watch.ps1', 'fdv_gray.ctb')) {
   Copy-Item -LiteralPath (Join-Path $Src $f) -Destination (Join-Path $Dst $f) -Force
 }
 Say "   $Dst" 'Green'

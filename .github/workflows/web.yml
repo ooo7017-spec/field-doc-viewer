@@ -1,17 +1,13 @@
 name: 웹 버전 배포 (아이폰·아이패드)
 
-# main에 올라가면 정식 주소로, 다른 브랜치에 올라가면 그 브랜치용 미리보기 주소로 배포한다.
 on:
   push:
+    branches: [main, claude/project-thread-wq7v87]
   workflow_dispatch:
 
 concurrency:
-  group: web-${{ github.ref }}
+  group: web-deploy
   cancel-in-progress: true
-
-env:
-  # Cloudflare Pages 프로젝트 이름. 저장소 변수 CLOUDFLARE_PAGES_PROJECT로 바꿀 수 있음
-  PAGES_PROJECT: ${{ vars.CLOUDFLARE_PAGES_PROJECT || 'field-doc-viewer' }}
 
 jobs:
   web:
@@ -22,15 +18,28 @@ jobs:
         with:
           submodules: recursive
 
+      # 도면 읽기 부품(LibreDWG → WebAssembly). 소스가 같으면 저장해 둔 것을 다시 쓴다
+      - name: 도면 읽기 엔진 버전
+        id: dwg
+        run: echo "sha=$(git rev-parse HEAD:native/libredwg)" >> "$GITHUB_OUTPUT"
+
+      - name: 도면 읽기 부품 저장본 찾기
+        id: wasm-cache
+        uses: actions/cache@v4
+        with:
+          path: web/dwg/dwgview.*
+          key: dwgview-wasm-${{ steps.dwg.outputs.sha }}-${{ hashFiles('native/dwgview.c', 'native/wasm/CMakeLists.txt', 'native/wasm/build.sh') }}
+
       - uses: mymindstorm/setup-emsdk@v14
+        if: steps.wasm-cache.outputs.cache-hit != 'true'
         with:
           version: 7.0.5
-          actions-cache-folder: emsdk-cache
 
-      - name: 도면 읽기 부품 웹용으로 만들기 (LibreDWG → WebAssembly)
+      - name: 도면 읽기 부품 만들기 (WebAssembly)
+        if: steps.wasm-cache.outputs.cache-hit != 'true'
         run: |
-          command -v ninja || (sudo apt-get update -qq && sudo apt-get install -y ninja-build)
-          ./native/build_web.sh
+          sudo apt-get install -y ninja-build
+          JOBS=4 ./native/wasm/build.sh
 
       - uses: subosito/flutter-action@v2
         with:
@@ -38,34 +47,28 @@ jobs:
           channel: stable
           cache: true
 
-      - name: 패키지 받기
-        run: flutter pub get
-
       - name: 웹 앱 만들기
-        # CDN 대신 앱 주소에서 바로 화면 엔진을 받는다 (회사 망·오프라인 대비)
-        run: flutter build web --release --no-web-resources-cdn --no-wasm-dry-run
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build web --release --no-web-resources-cdn --no-wasm-dry-run
+          sed -i "s/window.fdvBuild || '1'/window.fdvBuild || '${GITHUB_SHA::8}'/" build/web/fdv.js
+          ls -la build/web build/web/dwg
 
       - name: 웹 앱 묶음 올리기
         uses: actions/upload-artifact@v4
         with:
-          name: field-doc-web
+          name: field-doc-viewer-web
           path: build/web
-          retention-days: 14
+          retention-days: 7
 
-      - name: Cloudflare Pages에 올리기
+      - name: Cloudflare Pages에 배포
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
-          BRANCH: ${{ github.ref_name }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
-            echo "::warning::CLOUDFLARE_API_TOKEN / CLOUDFLARE_ACCOUNT_ID 비밀값이 없어 배포를 건너뜁니다 (docs/WEB_HANDOFF.md 참고)"
+            echo "::warning::Cloudflare 비밀값(CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID)이 없어 배포를 건너뜁니다 (docs/WEB_HANDOFF.md 참고)"
             exit 0
           fi
-          # 처음 한 번은 Pages 프로젝트를 만든다 (이미 있으면 넘어감)
-          npx --yes wrangler@4 pages project create "$PAGES_PROJECT" --production-branch main || true
-          npx --yes wrangler@4 pages deploy build/web --project-name "$PAGES_PROJECT" --branch "$BRANCH" --commit-dirty=true | tee deploy.log
-          url=$(grep -oE 'https://[^ ]+\.pages\.dev' deploy.log | tail -1)
-          echo "### 웹 버전 주소" >> "$GITHUB_STEP_SUMMARY"
-          echo "- 이번 배포: $url" >> "$GITHUB_STEP_SUMMARY"
-          echo "- 정식 주소(main): https://$PAGES_PROJECT.pages.dev" >> "$GITHUB_STEP_SUMMARY"
+          npx --yes wrangler@4 pages project create field-doc-viewer --production-branch=main || true
+          npx --yes wrangler@4 pages deploy build/web --project-name=field-doc-viewer --branch=main --commit-dirty=true

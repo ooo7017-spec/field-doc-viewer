@@ -1,12 +1,16 @@
+import 'dart:typed_data';
+
+import 'package:file_picker/file_picker.dart';
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
 
 import '../models/annotation.dart';
 import '../models/file_item.dart';
-import '../platform/save_file.dart';
 import '../services/app_state.dart';
 import '../services/copy_exporter.dart';
+import '../services/local_fs.dart';
+import '../services/web_share.dart';
 
 enum SaveDestination { sameNasFolder, nasMemoFolder, device }
 
@@ -34,6 +38,9 @@ class _SaveCopySheetState extends State<_SaveCopySheet> {
   late SaveDestination _dest;
   bool _busy = false;
   String? _error;
+
+  /// 웹: 만들어 둔 사본. 공유 시트는 버튼을 누른 순간에만 열 수 있어 두 단계로 저장한다.
+  (Uint8List, String)? _ready;
 
   bool get _isPdf => widget.doc.kind == DocKind.pdf;
   String get _ext => _isPdf ? '.pdf' : '.png';
@@ -86,8 +93,25 @@ class _SaveCopySheetState extends State<_SaveCopySheet> {
           await nas.upload(remote, bytes);
           where = 'NAS $remote';
         case SaveDestination.device:
-          final saved = await saveFileToDevice(bytes, fileName, _isPdf ? 'application/pdf' : 'image/png');
-          if (!saved) {
+          if (LocalFs.isWeb) {
+            if (WebShare.canShareFiles) {
+              setState(() {
+                _ready = (bytes, fileName);
+                _busy = false;
+              });
+              return;
+            }
+            WebShare.download(bytes, fileName, _isPdf ? 'application/pdf' : 'image/png');
+            where = '내려받기';
+            break;
+          }
+          final uri = await FilePicker.saveFile(
+            fileName: fileName,
+            bytes: bytes,
+            mimeType: _isPdf ? 'application/pdf' : 'image/png',
+            dialogTitle: '메모 사본 저장',
+          );
+          if (uri == null) {
             setState(() => _busy = false);
             return; // 사용자가 취소
           }
@@ -107,6 +131,19 @@ class _SaveCopySheetState extends State<_SaveCopySheet> {
     }
   }
 
+  Future<void> _shareReady() async {
+    final r = _ready!;
+    final res = await WebShare.share(r.$1, r.$2, _isPdf ? 'application/pdf' : 'image/png');
+    if (!mounted) return;
+    if (res == 'ok') {
+      final messenger = ScaffoldMessenger.of(context);
+      Navigator.of(context).pop(true);
+      messenger.showSnackBar(const SnackBar(content: Text('사본을 내보냈어요')));
+    } else if (res != 'cancel') {
+      setState(() => _error = '공유 시트를 열지 못했어요 ($res)');
+    }
+  }
+
   @override
   Widget build(BuildContext context) {
     final nas = AppState.instance.nas.value;
@@ -114,7 +151,7 @@ class _SaveCopySheetState extends State<_SaveCopySheet> {
       if (widget.doc.fromNas && nas != null)
         (SaveDestination.sameNasFolder, '원본과 같은 NAS 폴더', p.posix.dirname(widget.doc.remotePath!)),
       if (nas != null) (SaveDestination.nasMemoFolder, 'NAS 메모 폴더', nas.settings.memoFolder),
-      (SaveDestination.device, '내 기기', saveToDeviceHint),
+      (SaveDestination.device, '내 기기', LocalFs.isWeb ? '공유 시트에서 \'파일에 저장\' (NAS 폴더도 가능)' : '저장할 위치를 직접 고르기'),
     ];
     return Padding(
       padding: EdgeInsets.only(bottom: MediaQuery.of(context).viewInsets.bottom),
@@ -180,10 +217,10 @@ class _SaveCopySheetState extends State<_SaveCopySheet> {
                     const SizedBox(width: 12),
                     Expanded(
                       child: FilledButton(
-                        onPressed: _busy ? null : _save,
+                        onPressed: _busy ? null : (_ready != null ? _shareReady : _save),
                         child: _busy
                             ? const SizedBox(width: 20, height: 20, child: CircularProgressIndicator(strokeWidth: 2))
-                            : const Text('저장'),
+                            : Text(_ready != null ? '사본 준비됨 · 저장/공유' : '저장'),
                       ),
                     ),
                   ]),

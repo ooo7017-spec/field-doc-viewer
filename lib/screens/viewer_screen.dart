@@ -1,13 +1,12 @@
 import 'dart:async';
 import 'dart:typed_data';
 
-import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import '../models/annotation.dart';
 import '../models/file_item.dart';
-import '../platform/local_fs.dart';
+import '../services/local_fs.dart';
 import '../services/memo_store.dart';
 import '../widgets/color_palette.dart';
 import '../widgets/measure_draft.dart';
@@ -92,12 +91,10 @@ class _ViewerScreenState extends State<ViewerScreen> {
         setState(() => _pdf = doc);
       } else {
         final bytes = await LocalFs.readBytes(widget.document.localPath);
+        _imageBytes = bytes;
         final img = await decodeImageFromList(bytes);
         if (!mounted) return;
-        setState(() {
-          _imageBytes = bytes;
-          _imageSize = Size(img.width.toDouble(), img.height.toDouble());
-        });
+        setState(() => _imageSize = Size(img.width.toDouble(), img.height.toDouble()));
         img.dispose();
       }
     } catch (e) {
@@ -115,15 +112,14 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
   /// PDF 열기. 기기가 바쁠 때 가끔 실패하는 경우가 있어 한 번 더 시도한다.
   Future<PdfDocument> _openPdfWithRetry(String path) async {
-    // 웹은 기기 파일 경로가 없어 브라우저 저장소에서 바이트로 연다
-    Future<PdfDocument> open() async => kIsWeb
-        ? PdfDocument.openData(await LocalFs.readBytes(path), sourceName: path)
-        : PdfDocument.openFile(path);
+    if (LocalFs.isWeb) {
+      return PdfDocument.openData(await LocalFs.readBytes(path), sourceName: path);
+    }
     try {
-      return await open();
+      return await PdfDocument.openFile(path);
     } catch (_) {
       await Future<void>.delayed(const Duration(milliseconds: 400));
-      return open();
+      return PdfDocument.openFile(path);
     }
   }
 
@@ -466,7 +462,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
     return _pageFrame(
       aspect: size.width / size.height,
       pageIndex: 0,
-      page: Image.memory(_imageBytes!, fit: BoxFit.fill, gaplessPlayback: true),
+      page: Image.memory(_imageBytes!, fit: BoxFit.fill),
     );
   }
 
@@ -522,12 +518,10 @@ class _ViewerScreenState extends State<ViewerScreen> {
     return _pageFrame(
       aspect: page.width / page.height,
       pageIndex: _page - 1,
-      page: PdfPageView(
+      page: _SharpPage(
         key: ValueKey('page-$_page'),
         document: doc,
         pageNumber: _page,
-        maximumDpi: 400,
-        decoration: const BoxDecoration(color: Colors.white),
       ),
     );
   }
@@ -818,5 +812,42 @@ class _ColorDot extends StatelessWidget {
         ),
       ),
     );
+  }
+}
+
+
+/// 메모 모드 페이지: 화면 크기 그대로 그리면 두 손가락으로 확대했을 때 글자·선이 흐려지므로,
+/// 화면보다 크게(최대 가로 4096픽셀) 그려 두고 줄여서 보여 준다. 확대해도 선명하게 보인다.
+class _SharpPage extends StatelessWidget {
+  const _SharpPage({super.key, required this.document, required this.pageNumber});
+  final PdfDocument document;
+  final int pageNumber;
+
+  static const double maxPixels = 4096;
+
+  @override
+  Widget build(BuildContext context) {
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    return LayoutBuilder(builder: (context, c) {
+      final w = c.maxWidth, h = c.maxHeight;
+      if (!w.isFinite || !h.isFinite || w <= 0 || h <= 0) {
+        return PdfPageView(document: document, pageNumber: pageNumber, maximumDpi: 400);
+      }
+      final longest = (w > h ? w : h) * dpr;
+      final k = (maxPixels / longest).clamp(1.0, 3.0);
+      return FittedBox(
+        fit: BoxFit.fill,
+        child: SizedBox(
+          width: w * k,
+          height: h * k,
+          child: PdfPageView(
+            document: document,
+            pageNumber: pageNumber,
+            maximumDpi: 600,
+            decoration: const BoxDecoration(color: Colors.white),
+          ),
+        ),
+      );
+    });
   }
 }
