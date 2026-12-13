@@ -1,6 +1,6 @@
 {
-    "name": "ecoviewer",
-    "short_name": "ecoviewer",
+    "name": "EcoViewer",
+    "short_name": "EcoViewer",
     "start_url": ".",
     "scope": ".",
     "display": "standalone",

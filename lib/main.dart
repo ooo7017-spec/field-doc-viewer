@@ -50,7 +50,8 @@ class FieldDocApp extends StatelessWidget {
   Widget build(BuildContext context) {
     final scheme = ColorScheme.fromSeed(seedColor: brand, primary: brand);
     return MaterialApp(
-      title: 'ecoviewer',
+      // 웹 사이트 이름은 EcoViewer, 안드로이드 앱 이름은 ecoviewer
+      title: LocalFs.isWeb ? 'EcoViewer' : 'ecoviewer',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: scheme,
