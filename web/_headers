@@ -8,3 +8,5 @@
   Cache-Control: no-cache
 /dwg/*
   Cache-Control: no-cache
+/site.js
+  Cache-Control: no-cache

@@ -7,6 +7,7 @@ import '../services/app_state.dart';
 import '../services/incoming_files.dart';
 import '../services/local_fs.dart';
 import '../services/nas_service.dart';
+import 'backup_screen.dart';
 import 'nas_settings_screen.dart';
 import 'open_helper.dart';
 
@@ -48,6 +49,15 @@ class _HomeScreenState extends State<HomeScreen> {
       appBar: AppBar(
         title: const Text('현장 문서', style: TextStyle(fontWeight: FontWeight.w700)),
         actions: [
+          if (LocalFs.isWeb)
+            IconButton(
+              tooltip: '백업 · 이사',
+              icon: const Icon(Icons.move_up_outlined),
+              onPressed: () async {
+                await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const BackupScreen()));
+                if (mounted) setState(() {});
+              },
+            ),
           IconButton(
             tooltip: 'NAS 설정',
             icon: const Icon(Icons.settings_outlined),

@@ -81,3 +81,11 @@
 ## 사용자 정보
 
 - 개발자가 아님. 한국어로 쉽게 설명. 키·비밀번호는 채팅에 붙이지 말고 GitHub 비밀값으로만.
+
+## 주소 옮기기 (2026-12-13)
+
+- 웹 주소는 **ecoviewer.pages.dev** (Cloudflare Pages 프로젝트 `ecoviewer`). `web.yml`이 배포할 때 실제 주소를 Cloudflare API로 확인해 로그에 `웹 주소:`로 남긴다.
+- 예전 `field-doc-viewer.pages.dev`에도 같은 앱을 올리되 `site.js`의 `moveTo`를 새 주소로 넣는다. 열면 저장된 데이터가 없으면 바로 새 주소로 이동하고, 있으면 "설정·메모 옮기고 새 주소로 가기" 화면이 뜬다 (새 창을 열어 postMessage로 넘김, `trusted` 주소에서 온 것만 받음).
+- 브라우저 저장소는 주소마다 따로라서, 앱의 홈 화면 ⚙ 옆 **백업 · 이사**에서 `.fdvbak` 파일로 저장·불러오기 할 수 있다 (NAS 비밀번호는 파일에 넣지 않음. 창 넘기기 방식은 비밀번호까지 넘김).
+- 아이폰 홈 화면 앱은 사파리와 저장소가 따로라서, 창 넘기기 대신 백업 파일 방식을 쓰라고 안내한다.
+- **나중에 도메인을 사면:** Cloudflare에서 `ecoviewer` 프로젝트에 도메인 연결 → GitHub 저장소 Settings → Secrets and variables → Actions → Variables에 `FDV_MOVE_TO = https://새도메인` → 다시 배포. 그러면 ecoviewer.pages.dev와 예전 주소가 둘 다 새 도메인으로 안내한다.

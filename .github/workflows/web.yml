@@ -2,7 +2,7 @@ name: 웹 버전 배포 (아이폰·아이패드)
 
 on:
   push:
-    branches: [main, claude/project-thread-wq7v87]
+    branches: [main, claude/project-thread-wq7v87, claude/project-thread-l76mdk]
   workflow_dispatch:
 
 concurrency:
@@ -61,14 +61,38 @@ jobs:
           path: build/web
           retention-days: 7
 
+      # 주소: ecoviewer.pages.dev (Cloudflare 프로젝트 이름 ecoviewer).
+      # 예전 주소 field-doc-viewer.pages.dev 는 새 주소로 안내(데이터 넘겨주기)만 하는 사이트가 된다.
+      # 나중에 도메인을 사서 옮길 때: GitHub 저장소 Settings → Variables 에 FDV_MOVE_TO = https://새도메인 을 넣으면
+      # ecoviewer.pages.dev 도 새 도메인으로 안내한다 (docs/WEB_HANDOFF.md "주소 옮기기").
       - name: Cloudflare Pages에 배포
         env:
           CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
           CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+          MAIN_PROJECT: ecoviewer
+          OLD_PROJECT: field-doc-viewer
+          MOVE_TO: ${{ vars.FDV_MOVE_TO }}
         run: |
           if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
             echo "::warning::Cloudflare 비밀값(CLOUDFLARE_API_TOKEN, CLOUDFLARE_ACCOUNT_ID)이 없어 배포를 건너뜁니다 (docs/WEB_HANDOFF.md 참고)"
             exit 0
           fi
-          npx --yes wrangler@4 pages project create field-doc-viewer --production-branch=main || true
-          npx --yes wrangler@4 pages deploy build/web --project-name=field-doc-viewer --branch=main --commit-dirty=true
+          W="npx --yes wrangler@4"
+          $W pages project create "$MAIN_PROJECT" --production-branch=main || true
+          # 실제 주소 (이름이 이미 쓰이고 있으면 Cloudflare가 뒤에 글자를 붙인다)
+          SUB=$(curl -fsS -H "Authorization: Bearer $CLOUDFLARE_API_TOKEN" \
+            "https://api.cloudflare.com/client/v4/accounts/$CLOUDFLARE_ACCOUNT_ID/pages/projects/$MAIN_PROJECT" \
+            | python3 -c 'import json,sys; print(json.load(sys.stdin)["result"]["subdomain"])') || SUB="$MAIN_PROJECT.pages.dev"
+          MAIN_URL="https://$SUB"
+          echo "::notice::웹 주소: $MAIN_URL"
+          site_js() {
+            printf "window.fdvSite = {\n  moveTo: '%s',\n  trusted: ['%s', 'https://ecoviewer.pages.dev', 'https://field-doc-viewer.pages.dev']\n};\n" "$1" "$MAIN_URL" > build/web/site.js
+          }
+
+          site_js "$MOVE_TO"
+          $W pages deploy build/web --project-name="$MAIN_PROJECT" --branch=main --commit-dirty=true
+
+          # 예전 주소: 같은 앱이지만 열면 새 주소로 데이터를 넘겨주고 이동
+          site_js "${MOVE_TO:-$MAIN_URL}"
+          $W pages deploy build/web --project-name="$OLD_PROJECT" --branch=main --commit-dirty=true || \
+            echo "::warning::예전 주소($OLD_PROJECT) 안내 사이트 배포 실패"
