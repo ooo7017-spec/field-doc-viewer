@@ -556,75 +556,126 @@ try {
         $e.GetBoundingBox([ref]$mn, [ref]$mx)
         $cands.Add([pscustomobject]@{ Kind = 'block'; Name = $bn; MinX = [double]$mn[0]; MinY = [double]$mn[1]; MaxX = [double]$mx[0]; MaxY = [double]$mx[1] })
       }
-      if (-not $blocks) { $t0b = Get-Date; $blocks = @(Invoke-Com { $doc.Blocks }); Log ("  블록 목록 $($blocks.Count)개 ({0:N1}초)" -f ((Get-Date) - $t0b).TotalSeconds) }
-      $names = New-Object 'System.Collections.Generic.List[string]'
-      foreach ($b in $blocks) {
-        try {
-          $bn = [string]$b.Name
-          if ($bn.StartsWith('*')) { continue }
-          if ([bool]$b.IsLayout) { continue }
-          $names.Add($bn)
-        } catch {}
-      }
-      Log "  블록 종류 $($names.Count)개 확인 중"
-      $nIns = 0; $nBox = 0; $nSkip = 0
-      # 1단계: 이름마다 첫 번째 것만 범위를 잰다 (블록 자체 크기 알아내기)
-      $multi = New-Object 'System.Collections.Generic.List[object]'
-      foreach ($bn in $names) {
-        $ss = $null
-        try {
-          $ss = Get-Sel ([int16[]]@(0, 410, 2)) ([object[]]@('INSERT', 'Model', (Get-WildcardEscaped $bn)))
-          $cnt = [int]$ss.Count
-          if ($cnt -eq 0) { continue }
-          $nIns += $cnt
-          $e0 = $ss.Item(0)
-          $mn = $null; $mx = $null
-          $e0.GetBoundingBox([ref]$mn, [ref]$mx)
-          $sc = [Math]::Max([Math]::Abs([double]$e0.XScaleFactor), [Math]::Abs([double]$e0.YScaleFactor))
-          if ($sc -le 0) { $sc = 1 }
-          $defL = [Math]::Max([double]$mx[0] - [double]$mn[0], [double]$mx[1] - [double]$mn[1]) / $sc
-          $cands.Add([pscustomobject]@{ Kind = 'block'; Name = $bn; MinX = [double]$mn[0]; MinY = [double]$mn[1]; MaxX = [double]$mx[0]; MaxY = [double]$mx[1] }); $nBox++
-          if ($cnt -gt 1) { $multi.Add(@{ Name = $bn; Cnt = $cnt; DefL = $defL }) }
-        } catch {
-        } finally { if ($ss) { try { $ss.Delete() } catch {} } }
-      }
-      # 도면 범위(EXTMIN/EXTMAX)가 멀리 떨어진 개체 하나 때문에 엄청 커지는 도면이 있다.
-      # 그러면 '도곽은 범위의 5% 이상' 기준이 틀어져 진짜 도곽을 건너뛰므로, 블록들로 범위를 다시 잡는다.
-      $r = Get-RobustExtents $cands.ToArray() $extW $extH
-      if ($r.Changed) {
-        Log ("  도면 범위 {0:N0} x {1:N0}이(가) 멀리 떨어진 개체 때문에 너무 커서, 블록 위치로 다시 잡음: {2:N0} x {3:N0} (빼낸 개체 {4}개)" -f $extW, $extH, $r.W, $r.H, $r.Outliers.Count)
-        foreach ($o in $r.Outliers) { [void]$cands.Remove($o) }
-        $extW = $r.W; $extH = $r.H
-        $thr = 0.05 * [Math]::Max($extW, $extH)
-      }
-      # 2단계: 여러 번 넣은 블록은 도곽 크기가 될 수 있는 것만 범위를 잰다
-      foreach ($m in $multi) {
-        $bn = $m.Name; $cnt = $m.Cnt
-        $need = if ($m.DefL -gt 0) { $thr / $m.DefL } else { 0 }
-        $ss = $null
-        try {
-          if ($need -le 1.0001) {
+      # 빠른 길: ZWCAD 안에서 리습으로 모델의 블록마다 이름·범위를 한꺼번에 파일로 뽑는다
+      # (블록 이름마다 COM으로 선택·범위 계산을 하면 큰 도면은 30초 넘게 걸림)
+      $fastIns = $null
+      try {
+        $t0f = Get-Date
+        $bf = Join-Path $env:PUBLIC ('fdv_ins_' + [guid]::NewGuid().ToString('N') + '.txt')
+        $lispB = '(progn (vl-load-com) (setq fdvf (open "' + ($bf -replace '\\', '/') + '" "w") fdvs (ssget "X" (list (cons 0 "INSERT") (cons 410 "Model"))) fdvi 0)' +
+          '(if fdvs (repeat (sslength fdvs) (setq fdve (ssname fdvs fdvi) fdvi (1+ fdvi) fdvn (cdr (assoc 2 (entget fdve))))' +
+          '(if (and (/= (substr fdvn 1 1) "*") (not (vl-catch-all-error-p (vl-catch-all-apply (function vla-getboundingbox) (list (vlax-ename->vla-object fdve) (quote fdvmn) (quote fdvmx))))))' +
+          '(progn (setq fdvmn (vlax-safearray->list fdvmn) fdvmx (vlax-safearray->list fdvmx))' +
+          '(write-line (strcat fdvn "\t" (rtos (car fdvmn) 2 4) "\t" (rtos (cadr fdvmn) 2 4) "\t" (rtos (car fdvmx) 2 4) "\t" (rtos (cadr fdvmx) 2 4)) fdvf)))))' +
+          '(write-line "<<FDV-END>>" fdvf) (close fdvf) (setq fdvf nil fdvs nil fdve nil fdvmn nil fdvmx nil) (princ))' + "`n"
+        Invoke-Com { $doc.SendCommand($lispB) } 30 | Out-Null
+        $until = (Get-Date).AddSeconds(60); $bytes = $null
+        while ((Get-Date) -lt $until) {
+          if (Test-Path -LiteralPath $bf) {
+            try { $bytes = [IO.File]::ReadAllBytes($bf) } catch { $bytes = $null }
+            if ($bytes -and [Text.Encoding]::ASCII.GetString($bytes).Contains('<<FDV-END>>')) { break }
+          }
+          Start-Sleep -Milliseconds 200
+        }
+        Remove-Item -LiteralPath $bf -Force -ErrorAction SilentlyContinue
+        if (-not $bytes -or -not [Text.Encoding]::ASCII.GetString($bytes).Contains('<<FDV-END>>')) { throw '리습 결과 파일이 안 생김' }
+        $inv = [Globalization.CultureInfo]::InvariantCulture
+        $fastIns = New-Object 'System.Collections.Generic.List[object]'
+        foreach ($ln in (([Text.Encoding]::Default.GetString($bytes)) -split "`r?`n")) {
+          if (-not $ln -or $ln -eq '<<FDV-END>>') { continue }
+          $pp = $ln -split "`t"
+          if ($pp.Count -ne 5) { continue }
+          $fastIns.Add([pscustomobject]@{ Kind = 'block'; Name = $pp[0]; MinX = [double]::Parse($pp[1], $inv); MinY = [double]::Parse($pp[2], $inv); MaxX = [double]::Parse($pp[3], $inv); MaxY = [double]::Parse($pp[4], $inv) })
+        }
+        Log ("  블록 {0}개 범위를 한 번에 읽음 ({1:0.0}초)" -f $fastIns.Count, ((Get-Date) - $t0f).TotalSeconds)
+      } catch { Log "  빠른 블록 범위 읽기 실패, 하나씩 계산: $($_.Exception.Message)"; $fastIns = $null }
+
+      if ($fastIns) {
+        # 1단계와 같게: 이름마다 첫 번째 것은 크기와 상관없이 후보 (범위 다시 잡기에 씀)
+        $seen = @{}; $rest = New-Object 'System.Collections.Generic.List[object]'
+        foreach ($c in $fastIns) { if ($seen.ContainsKey($c.Name)) { $rest.Add($c) } else { $seen[$c.Name] = $true; $cands.Add($c) } }
+        $r = Get-RobustExtents $cands.ToArray() $extW $extH
+        if ($r.Changed) {
+          Log ("  도면 범위 {0:N0} x {1:N0}이(가) 멀리 떨어진 개체 때문에 너무 커서, 블록 위치로 다시 잡음: {2:N0} x {3:N0} (빼낸 개체 {4}개)" -f $extW, $extH, $r.W, $r.H, $r.Outliers.Count)
+          foreach ($o in $r.Outliers) { [void]$cands.Remove($o) }
+          $extW = $r.W; $extH = $r.H
+          $thr = 0.05 * [Math]::Max($extW, $extH)
+        }
+        # 2단계와 같게: 나머지는 도곽이 될 수 있는 크기만
+        $nSkip = 0
+        foreach ($c in $rest) { if ([Math]::Max($c.MaxX - $c.MinX, $c.MaxY - $c.MinY) -ge $thr) { $cands.Add($c) } else { $nSkip++ } }
+        Log ("  블록 {0}개 중 {1}개가 도곽 후보 크기 (작아서 건너뜀 {2}개, {3:0.0}초)" -f $fastIns.Count, $cands.Count, $nSkip, $sw.Elapsed.TotalSeconds)
+      } else {
+        if (-not $blocks) { $t0b = Get-Date; $blocks = @(Invoke-Com { $doc.Blocks }); Log ("  블록 목록 $($blocks.Count)개 ({0:N1}초)" -f ((Get-Date) - $t0b).TotalSeconds) }
+        $names = New-Object 'System.Collections.Generic.List[string]'
+        foreach ($b in $blocks) {
+          try {
+            $bn = [string]$b.Name
+            if ($bn.StartsWith('*')) { continue }
+            if ([bool]$b.IsLayout) { continue }
+            $names.Add($bn)
+          } catch {}
+        }
+        Log "  블록 종류 $($names.Count)개 확인 중"
+        $nIns = 0; $nBox = 0; $nSkip = 0
+        # 1단계: 이름마다 첫 번째 것만 범위를 잰다 (블록 자체 크기 알아내기)
+        $multi = New-Object 'System.Collections.Generic.List[object]'
+        foreach ($bn in $names) {
+          $ss = $null
+          try {
             $ss = Get-Sel ([int16[]]@(0, 410, 2)) ([object[]]@('INSERT', 'Model', (Get-WildcardEscaped $bn)))
-            for ($i = 1; $i -lt [int]$ss.Count; $i++) { try { Add-InsertCand $ss.Item($i) $bn; $nBox++ } catch {} }
-          } else {
-            try {
-              $ss = Get-Sel ([int16[]]@(0, 410, 2, -4, -4, 41, -4, 41, -4)) ([object[]]@('INSERT', 'Model', (Get-WildcardEscaped $bn), '<OR', '>=', [double]$need, '<=', [double](-$need), 'OR>'))
-              $c2 = [int]$ss.Count
-              # 첫 번째 것은 1단계에서 이미 쟀다: 같은 자리 후보는 나중에 하나로 합쳐진다
-              for ($i = 0; $i -lt $c2; $i++) { try { Add-InsertCand $ss.Item($i) $bn; $nBox++ } catch {} }
-              $nSkip += [Math]::Max(0, $cnt - 1 - $c2)
-            } catch {
-              if ($ss) { try { $ss.Delete() } catch {}; $ss = $null }
+            $cnt = [int]$ss.Count
+            if ($cnt -eq 0) { continue }
+            $nIns += $cnt
+            $e0 = $ss.Item(0)
+            $mn = $null; $mx = $null
+            $e0.GetBoundingBox([ref]$mn, [ref]$mx)
+            $sc = [Math]::Max([Math]::Abs([double]$e0.XScaleFactor), [Math]::Abs([double]$e0.YScaleFactor))
+            if ($sc -le 0) { $sc = 1 }
+            $defL = [Math]::Max([double]$mx[0] - [double]$mn[0], [double]$mx[1] - [double]$mn[1]) / $sc
+            $cands.Add([pscustomobject]@{ Kind = 'block'; Name = $bn; MinX = [double]$mn[0]; MinY = [double]$mn[1]; MaxX = [double]$mx[0]; MaxY = [double]$mx[1] }); $nBox++
+            if ($cnt -gt 1) { $multi.Add(@{ Name = $bn; Cnt = $cnt; DefL = $defL }) }
+          } catch {
+          } finally { if ($ss) { try { $ss.Delete() } catch {} } }
+        }
+        # 도면 범위(EXTMIN/EXTMAX)가 멀리 떨어진 개체 하나 때문에 엄청 커지는 도면이 있다.
+        # 그러면 '도곽은 범위의 5% 이상' 기준이 틀어져 진짜 도곽을 건너뛰므로, 블록들로 범위를 다시 잡는다.
+        $r = Get-RobustExtents $cands.ToArray() $extW $extH
+        if ($r.Changed) {
+          Log ("  도면 범위 {0:N0} x {1:N0}이(가) 멀리 떨어진 개체 때문에 너무 커서, 블록 위치로 다시 잡음: {2:N0} x {3:N0} (빼낸 개체 {4}개)" -f $extW, $extH, $r.W, $r.H, $r.Outliers.Count)
+          foreach ($o in $r.Outliers) { [void]$cands.Remove($o) }
+          $extW = $r.W; $extH = $r.H
+          $thr = 0.05 * [Math]::Max($extW, $extH)
+        }
+        # 2단계: 여러 번 넣은 블록은 도곽 크기가 될 수 있는 것만 범위를 잰다
+        foreach ($m in $multi) {
+          $bn = $m.Name; $cnt = $m.Cnt
+          $need = if ($m.DefL -gt 0) { $thr / $m.DefL } else { 0 }
+          $ss = $null
+          try {
+            if ($need -le 1.0001) {
               $ss = Get-Sel ([int16[]]@(0, 410, 2)) ([object[]]@('INSERT', 'Model', (Get-WildcardEscaped $bn)))
-              for ($i = 1; $i -lt [int]$ss.Count; $i++) {
-                try { $e = $ss.Item($i); if ([Math]::Abs([double]$e.XScaleFactor) -ge $need -or [Math]::Abs([double]$e.YScaleFactor) -ge $need) { Add-InsertCand $e $bn; $nBox++ } else { $nSkip++ } } catch {}
+              for ($i = 1; $i -lt [int]$ss.Count; $i++) { try { Add-InsertCand $ss.Item($i) $bn; $nBox++ } catch {} }
+            } else {
+              try {
+                $ss = Get-Sel ([int16[]]@(0, 410, 2, -4, -4, 41, -4, 41, -4)) ([object[]]@('INSERT', 'Model', (Get-WildcardEscaped $bn), '<OR', '>=', [double]$need, '<=', [double](-$need), 'OR>'))
+                $c2 = [int]$ss.Count
+                # 첫 번째 것은 1단계에서 이미 쟀다: 같은 자리 후보는 나중에 하나로 합쳐진다
+                for ($i = 0; $i -lt $c2; $i++) { try { Add-InsertCand $ss.Item($i) $bn; $nBox++ } catch {} }
+                $nSkip += [Math]::Max(0, $cnt - 1 - $c2)
+              } catch {
+                if ($ss) { try { $ss.Delete() } catch {}; $ss = $null }
+                $ss = Get-Sel ([int16[]]@(0, 410, 2)) ([object[]]@('INSERT', 'Model', (Get-WildcardEscaped $bn)))
+                for ($i = 1; $i -lt [int]$ss.Count; $i++) {
+                  try { $e = $ss.Item($i); if ([Math]::Abs([double]$e.XScaleFactor) -ge $need -or [Math]::Abs([double]$e.YScaleFactor) -ge $need) { Add-InsertCand $e $bn; $nBox++ } else { $nSkip++ } } catch {}
+                }
               }
             }
-          }
-        } catch {
-        } finally { if ($ss) { try { $ss.Delete() } catch {} } }
+          } catch {
+          } finally { if ($ss) { try { $ss.Delete() } catch {} } }
+        }
+        Log ("  블록 {0}개 중 {1}개만 범위 계산 (작아서 건너뜀 {2}개, {3:0.0}초)" -f $nIns, $nBox, $nSkip, $sw.Elapsed.TotalSeconds)
       }
-      Log ("  블록 {0}개 중 {1}개만 범위 계산 (작아서 건너뜀 {2}개, {3:0.0}초)" -f $nIns, $nBox, $nSkip, $sw.Elapsed.TotalSeconds)
 
       # 블록에서 표준 용지 크기 도곽을 찾았으면 사각형은 볼 필요 없음
       $blockFrames = @(Select-Frames $cands.ToArray() $extW $extH)
