@@ -6,6 +6,7 @@ import '../models/file_item.dart';
 import '../services/app_state.dart';
 import '../services/local_fs.dart';
 import '../services/nas_service.dart';
+import '../widgets/doc_pane.dart';
 import '../cad/dwg_reader.dart';
 import 'cad_viewer_screen.dart';
 import 'dwg_flow.dart';
@@ -187,8 +188,7 @@ class OpenHelper {
   }) async {
     await AppState.instance.store.addRecent(d);
     if (!context.mounted) return;
-    await Navigator.of(context).push(MaterialPageRoute(
-      builder: (c) => isCadFile(d.displayName)
+    Widget page(BuildContext c) => isCadFile(d.displayName)
           ? CadViewerScreen(
               document: d,
               nas: AppState.instance.nas.value,
@@ -202,8 +202,13 @@ class OpenHelper {
                       ? HwpViewerScreen(document: d)
                       : isPptxFile(d.displayName)
                           ? PptxViewerScreen(document: d)
-                          : ViewerScreen(document: d, notice: notice),
-    ));
+                          : ViewerScreen(document: d, notice: notice);
+    // 넓은 화면(PC 브라우저): 오른쪽 보기 칸에 연다
+    if (DocPane.active) {
+      DocPane.open(context, d.remotePath ?? d.localPath, page);
+      return;
+    }
+    await Navigator.of(context).push(MaterialPageRoute(builder: page));
   }
 
   /// 앱 안 캐드 뷰어로 여는 파일 (DXF는 아직 PDF 흐름)

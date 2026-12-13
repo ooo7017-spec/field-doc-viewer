@@ -7,6 +7,7 @@ import '../services/app_state.dart';
 import '../services/incoming_files.dart';
 import '../services/local_fs.dart';
 import '../services/nas_service.dart';
+import '../widgets/doc_pane.dart';
 import 'backup_screen.dart';
 import 'nas_settings_screen.dart';
 import 'open_helper.dart';
@@ -43,8 +44,32 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {});
   }
 
+  Future<void> _openBackup() async {
+    await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const BackupScreen()));
+    if (mounted) setState(() {});
+  }
+
+  Widget _sourceBody() => _source == _Source.nas
+      ? ValueListenableBuilder<NasService?>(
+          valueListenable: AppState.instance.nas,
+          builder: (_, nas, _) => nas == null
+              ? _NasEmpty(onSetup: _openSettings)
+              : _NasBrowser(key: ValueKey(nas), nas: nas),
+        )
+      : const _DeviceTab();
+
   @override
   Widget build(BuildContext context) {
+    // PC·태블릿 가로 브라우저: 왼쪽 파일 목록 + 오른쪽 큰 보기 칸
+    if (DocPane.isWide(context)) {
+      return _WideHome(
+        source: _source,
+        onSource: (s) => setState(() => _source = s),
+        onSettings: _openSettings,
+        onBackup: _openBackup,
+        body: _sourceBody(),
+      );
+    }
     return Scaffold(
       appBar: AppBar(
         title: const Text('현장 문서', style: TextStyle(fontWeight: FontWeight.w700)),
@@ -53,10 +78,7 @@ class _HomeScreenState extends State<HomeScreen> {
             IconButton(
               tooltip: '백업 · 이사',
               icon: const Icon(Icons.move_up_outlined),
-              onPressed: () async {
-                await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const BackupScreen()));
-                if (mounted) setState(() {});
-              },
+              onPressed: _openBackup,
             ),
           IconButton(
             tooltip: 'NAS 설정',
@@ -87,14 +109,7 @@ class _HomeScreenState extends State<HomeScreen> {
         child: Center(
           child: ConstrainedBox(
             constraints: const BoxConstraints(maxWidth: 900),
-            child: _source == _Source.nas
-                ? ValueListenableBuilder<NasService?>(
-                    valueListenable: AppState.instance.nas,
-                    builder: (_, nas, _) => nas == null
-                        ? _NasEmpty(onSetup: _openSettings)
-                        : _NasBrowser(key: ValueKey(nas), nas: nas),
-                  )
-                : const _DeviceTab(),
+            child: _sourceBody(),
           ),
         ),
       ),
@@ -258,10 +273,11 @@ class _NasBrowserState extends State<_NasBrowser> {
       child: ListView.separated(
         padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
         itemCount: entries.length,
-        separatorBuilder: (_, _) => const SizedBox(height: 6),
+        separatorBuilder: (_, _) => SizedBox(height: DocPane.isWide(context) ? 2 : 6),
         itemBuilder: (_, i) {
           final e = entries[i];
           return _FileTile(
+            id: e.isDir ? null : e.path,
             name: e.name,
             kind: e.isDir ? null : e.kind,
             meta: e.isDir ? '폴더' : _meta(e.size, e.modified),
@@ -297,6 +313,15 @@ class _DeviceTab extends StatefulWidget {
 class _DeviceTabState extends State<_DeviceTab> {
   @override
   Widget build(BuildContext context) {
+    // 넓은 화면에서는 오른쪽 칸에 파일이 열릴 때마다 최근 목록을 새로 그린다
+    return ValueListenableBuilder<String?>(
+      valueListenable: DocPane.current,
+      builder: (context, _, _) => _list(context),
+    );
+  }
+
+  Widget _list(BuildContext context) {
+    final wide = DocPane.isWide(context);
     final recent = AppState.instance.store.recent();
     return ListView(
       padding: const EdgeInsets.all(16),
@@ -307,9 +332,19 @@ class _DeviceTabState extends State<_DeviceTab> {
             if (mounted) setState(() {});
           },
           icon: const Icon(Icons.folder_open),
-          label: Text(LocalFs.isWeb ? '파일 열기 (도면 · PDF · 한글 · 오피스 · 사진)' : '기기에서 파일 열기 (PDF · 한글 · 오피스 · 사진)'),
+          label: Text(wide
+              ? '내 PC에서 파일 열기'
+              : LocalFs.isWeb
+                  ? '파일 열기 (도면 · PDF · 한글 · 오피스 · 사진)'
+                  : '기기에서 파일 열기 (PDF · 한글 · 오피스 · 사진)'),
         ),
-        if (LocalFs.isWeb) ...[
+        if (wide) ...[
+          const SizedBox(height: 10),
+          const Text(
+            '도면 · PDF · 한글 · 엑셀 · 워드 · 파워포인트 · 사진\n외부참조가 있는 도면은 Ctrl을 누른 채 도면과 참조 파일을 함께 고르세요.',
+            style: TextStyle(fontSize: 12.5, height: 1.5, color: Color(0xFF5B6875)),
+          ),
+        ] else if (LocalFs.isWeb) ...[
           const SizedBox(height: 12),
           Container(
             padding: const EdgeInsets.all(12),
@@ -322,7 +357,7 @@ class _DeviceTabState extends State<_DeviceTab> {
             ),
           ),
         ],
-        const SizedBox(height: 24),
+        SizedBox(height: wide ? 20 : 24),
         const Text('최근 연 파일', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
         const SizedBox(height: 8),
         if (recent.isEmpty)
@@ -332,6 +367,7 @@ class _DeviceTabState extends State<_DeviceTab> {
           ),
         for (final d in recent) ...[
           _FileTile(
+            id: d.remotePath ?? d.localPath,
             name: d.displayName,
             kind: kindOf(d.displayName),
             meta: d.fromNas ? 'NAS · ${p.posix.dirname(d.remotePath!)}' : '내 기기',
@@ -340,7 +376,7 @@ class _DeviceTabState extends State<_DeviceTab> {
               if (mounted) setState(() {});
             },
           ),
-          const SizedBox(height: 6),
+          SizedBox(height: wide ? 2 : 6),
         ],
       ],
     );
@@ -348,8 +384,10 @@ class _DeviceTabState extends State<_DeviceTab> {
 }
 
 class _FileTile extends StatelessWidget {
-  const _FileTile({required this.name, required this.kind, required this.meta, required this.onTap});
+  const _FileTile({this.id, required this.name, required this.kind, required this.meta, required this.onTap});
 
+  /// 오른쪽 칸에 열린 파일과 같으면 강조 (넓은 화면)
+  final String? id;
   final String name;
   final DocKind? kind; // null이면 폴더
   final String meta;
@@ -367,9 +405,70 @@ class _FileTile extends StatelessWidget {
     DocKind.other: Color(0xFF5B6875),
   };
 
+  Widget _badge(double size) {
+    final k = kind;
+    return Container(
+      width: size,
+      height: size,
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+        color: k == null ? const Color(0xFFEDF0F3) : _colors[k],
+        borderRadius: BorderRadius.circular(size < 40 ? 8 : 10),
+      ),
+      child: k == null
+          ? Icon(Icons.folder, color: const Color(0xFFE0A100), size: size < 40 ? 19 : null)
+          : Text(kindLabel(k),
+              style: TextStyle(color: Colors.white, fontSize: size < 40 ? 10.5 : 12, fontWeight: FontWeight.w700)),
+    );
+  }
+
+  /// 넓은 화면 왼쪽 목록: 마우스로 쓰기 좋은 촘촘한 한 줄
+  Widget _compact(BuildContext context) {
+    return ValueListenableBuilder<String?>(
+      valueListenable: DocPane.current,
+      builder: (context, open, _) {
+        final selected = id != null && id == open;
+        return Material(
+          color: selected ? const Color(0xFFE3ECFB) : Colors.transparent,
+          borderRadius: BorderRadius.circular(8),
+          clipBehavior: Clip.antiAlias,
+          child: InkWell(
+            onTap: onTap,
+            hoverColor: const Color(0xFFEEF2F7),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 7),
+              child: Row(children: [
+                _badge(34),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(name,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          fontSize: 14,
+                          fontWeight: selected ? FontWeight.w700 : FontWeight.w500,
+                          color: selected ? const Color(0xFF1F5FD1) : const Color(0xFF16202B),
+                        )),
+                    const SizedBox(height: 2),
+                    Text(meta,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF6A7783))),
+                  ]),
+                ),
+                if (kind == null) const Icon(Icons.chevron_right, size: 18, color: Color(0xFF8A96A3)),
+              ]),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
-    final k = kind;
+    if (DocPane.isWide(context)) return _compact(context);
     return Material(
       color: Colors.white,
       shape: RoundedRectangleBorder(
@@ -379,21 +478,219 @@ class _FileTile extends StatelessWidget {
       clipBehavior: Clip.antiAlias,
       child: ListTile(
         onTap: onTap,
-        leading: Container(
-          width: 48,
-          height: 48,
-          alignment: Alignment.center,
-          decoration: BoxDecoration(
-            color: k == null ? const Color(0xFFEDF0F3) : _colors[k],
-            borderRadius: BorderRadius.circular(10),
-          ),
-          child: k == null
-              ? const Icon(Icons.folder, color: Color(0xFFE0A100))
-              : Text(kindLabel(k), style: const TextStyle(color: Colors.white, fontSize: 12, fontWeight: FontWeight.w700)),
-        ),
+        leading: _badge(48),
         title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis, style: const TextStyle(fontWeight: FontWeight.w500)),
         subtitle: Text(meta, maxLines: 1, overflow: TextOverflow.ellipsis),
         trailing: const Icon(Icons.chevron_right),
+      ),
+    );
+  }
+}
+
+/// 넓은 화면(PC 브라우저) 첫 화면: 왼쪽 파일 목록 + 오른쪽 큰 보기 칸.
+class _WideHome extends StatefulWidget {
+  const _WideHome({
+    required this.source,
+    required this.onSource,
+    required this.onSettings,
+    required this.onBackup,
+    required this.body,
+  });
+
+  final _Source source;
+  final ValueChanged<_Source> onSource;
+  final VoidCallback onSettings;
+  final VoidCallback onBackup;
+  final Widget body;
+
+  @override
+  State<_WideHome> createState() => _WideHomeState();
+}
+
+class _WideHomeState extends State<_WideHome> {
+  static const _sideWidth = 360.0;
+  bool _collapsed = false;
+
+  @override
+  Widget build(BuildContext context) {
+    final base = Theme.of(context);
+    // 마우스로 쓰는 화면이라 버튼·목록을 한 단계 촘촘하게
+    final theme = base.copyWith(
+      visualDensity: VisualDensity.compact,
+      filledButtonTheme: FilledButtonThemeData(style: FilledButton.styleFrom(minimumSize: const Size(64, 40))),
+      outlinedButtonTheme: OutlinedButtonThemeData(style: OutlinedButton.styleFrom(minimumSize: const Size(64, 40))),
+      listTileTheme: const ListTileThemeData(minVerticalPadding: 6),
+    );
+    return Theme(
+      data: theme,
+      child: Scaffold(
+        body: Row(children: [
+          AnimatedContainer(
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOut,
+            width: _collapsed ? 56 : _sideWidth,
+            decoration: const BoxDecoration(
+              color: Colors.white,
+              border: Border(right: BorderSide(color: Color(0xFFE3E7EC))),
+            ),
+            child: ClipRect(
+              child: OverflowBox(
+                alignment: Alignment.topLeft,
+                minWidth: 0,
+                maxWidth: _collapsed ? 56 : _sideWidth,
+                child: _collapsed ? _rail() : _sidebar(),
+              ),
+            ),
+          ),
+          Expanded(
+            child: Navigator(
+              key: DocPane.navigatorKey,
+              onGenerateRoute: (_) => PageRouteBuilder<void>(pageBuilder: (_, _, _) => const _PaneWelcome()),
+            ),
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Widget _sidebar() {
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.stretch,
+      children: [
+        Padding(
+          padding: const EdgeInsets.fromLTRB(16, 14, 8, 10),
+          child: Row(children: [
+            Container(
+              width: 32,
+              height: 32,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(color: const Color(0xFF1F5FD1), borderRadius: BorderRadius.circular(8)),
+              child: const Icon(Icons.description_outlined, color: Colors.white, size: 19),
+            ),
+            const SizedBox(width: 10),
+            const Expanded(
+              child: Text('현장 문서', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF16202B))),
+            ),
+            IconButton(tooltip: '백업 · 이사', icon: const Icon(Icons.move_up_outlined, size: 20), onPressed: widget.onBackup),
+            IconButton(tooltip: 'NAS 설정', icon: const Icon(Icons.settings_outlined, size: 20), onPressed: widget.onSettings),
+            IconButton(
+              tooltip: '목록 접기',
+              icon: const Icon(Icons.keyboard_double_arrow_left, size: 20),
+              onPressed: () => setState(() => _collapsed = true),
+            ),
+          ]),
+        ),
+        Padding(
+          padding: const EdgeInsets.fromLTRB(14, 0, 14, 6),
+          child: SegmentedButton<_Source>(
+            showSelectedIcon: false,
+            segments: const [
+              ButtonSegment(value: _Source.nas, label: Text('사무실 NAS'), icon: Icon(Icons.dns_outlined, size: 18)),
+              ButtonSegment(value: _Source.device, label: Text('내 PC'), icon: Icon(Icons.computer_outlined, size: 18)),
+            ],
+            selected: {widget.source},
+            onSelectionChanged: (s) => widget.onSource(s.first),
+          ),
+        ),
+        const Divider(height: 1, color: Color(0xFFEDF0F3)),
+        Expanded(child: widget.body),
+      ],
+    );
+  }
+
+  /// 접은 목록: 아이콘만 세로로
+  Widget _rail() {
+    Widget btn(IconData icon, String tip, VoidCallback onTap, {bool on = false}) => Padding(
+          padding: const EdgeInsets.symmetric(vertical: 3),
+          child: IconButton(
+            tooltip: tip,
+            isSelected: on,
+            style: IconButton.styleFrom(
+              backgroundColor: on ? const Color(0xFFE3ECFB) : null,
+              foregroundColor: on ? const Color(0xFF1F5FD1) : const Color(0xFF3D4A57),
+            ),
+            icon: Icon(icon, size: 21),
+            onPressed: onTap,
+          ),
+        );
+    void open(_Source s) {
+      widget.onSource(s);
+      setState(() => _collapsed = false);
+    }
+
+    return Column(children: [
+      const SizedBox(height: 12),
+      btn(Icons.keyboard_double_arrow_right, '목록 펼치기', () => setState(() => _collapsed = false)),
+      const SizedBox(height: 8),
+      btn(Icons.dns_outlined, '사무실 NAS', () => open(_Source.nas), on: widget.source == _Source.nas),
+      btn(Icons.computer_outlined, '내 PC', () => open(_Source.device), on: widget.source == _Source.device),
+      const Spacer(),
+      btn(Icons.move_up_outlined, '백업 · 이사', widget.onBackup),
+      btn(Icons.settings_outlined, 'NAS 설정', widget.onSettings),
+      const SizedBox(height: 12),
+    ]);
+  }
+}
+
+/// 오른쪽 칸 첫 화면: 아직 연 파일이 없을 때
+class _PaneWelcome extends StatelessWidget {
+  const _PaneWelcome();
+
+  static const _kinds = [
+    ('도면', Color(0xFF1F5FD1)),
+    ('PDF', Color(0xFFC4321F)),
+    ('한글', Color(0xFF0E7C86)),
+    ('엑셀', Color(0xFF1E7A4C)),
+    ('워드', Color(0xFF2B579A)),
+    ('파워포인트', Color(0xFFC45A12)),
+    ('사진', Color(0xFF6B4FBB)),
+  ];
+
+  @override
+  Widget build(BuildContext context) {
+    return ColoredBox(
+      color: const Color(0xFFF4F6F8),
+      child: Center(
+        child: Padding(
+          padding: const EdgeInsets.all(32),
+          child: Column(mainAxisSize: MainAxisSize.min, children: [
+            Container(
+              width: 88,
+              height: 88,
+              decoration: BoxDecoration(color: const Color(0xFFE3ECFB), borderRadius: BorderRadius.circular(24)),
+              child: const Icon(Icons.find_in_page_outlined, size: 44, color: Color(0xFF1F5FD1)),
+            ),
+            const SizedBox(height: 22),
+            const Text('왼쪽 목록에서 파일을 고르세요',
+                style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Color(0xFF16202B))),
+            const SizedBox(height: 8),
+            const Text('고른 파일이 이 자리에 크게 열려요. 목록은 왼쪽 위 « 버튼으로 접을 수 있어요.',
+                style: TextStyle(fontSize: 14, color: Color(0xFF5B6875))),
+            const SizedBox(height: 22),
+            Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
+              for (final (label, color) in _kinds)
+                Container(
+                  padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+                  decoration: BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.circular(20),
+                    border: Border.all(color: const Color(0xFFE3E7EC)),
+                  ),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Container(width: 8, height: 8, decoration: BoxDecoration(color: color, shape: BoxShape.circle)),
+                    const SizedBox(width: 6),
+                    Text(label, style: const TextStyle(fontSize: 13, color: Color(0xFF3D4A57))),
+                  ]),
+                ),
+            ]),
+            const SizedBox(height: 26),
+            FilledButton.icon(
+              onPressed: () => OpenHelper.pickFromDevice(context),
+              icon: const Icon(Icons.folder_open),
+              label: const Text('내 PC에서 파일 열기'),
+            ),
+          ]),
+        ),
       ),
     );
   }
