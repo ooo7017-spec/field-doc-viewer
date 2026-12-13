@@ -89,3 +89,9 @@
 - 브라우저 저장소는 주소마다 따로라서, 앱의 홈 화면 ⚙ 옆 **백업 · 이사**에서 `.fdvbak` 파일로 저장·불러오기 할 수 있다 (NAS 비밀번호는 파일에 넣지 않음. 창 넘기기 방식은 비밀번호까지 넘김).
 - 아이폰 홈 화면 앱은 사파리와 저장소가 따로라서, 창 넘기기 대신 백업 파일 방식을 쓰라고 안내한다.
 - **나중에 도메인을 사면:** Cloudflare에서 `ecoviewer` 프로젝트에 도메인 연결 → GitHub 저장소 Settings → Secrets and variables → Actions → Variables에 `FDV_MOVE_TO = https://새도메인` → 다시 배포. 그러면 ecoviewer.pages.dev와 예전 주소가 둘 다 새 도메인으로 안내한다.
+
+## 엑셀·한글 보기 (2026-12-13)
+
+- 엑셀 `.xlsx`: `lib/services/xlsx_reader.dart` + `lib/screens/excel_viewer_screen.dart` (보이는 칸만 그림). 옛날 `.xls`는 아직 안 됨.
+- 한글 `.hwp`(5.0)·`.hwpx`: `lib/services/hwp/` (복합 문서 읽기, 레코드 해석, 배포용 문서 AES-128 풀기) + `lib/screens/hwp_viewer_screen.dart`. 쪽 나눔 없이 이어서 보여주고, 표 높이는 내용에 맞춰 늘린다. 머리말·꼬리말·각주·도형·수식은 아직 안 보임. WMF 그림은 회색 칸.
+- 시험 파일 `test/fixtures/work_report.hwp`는 hwp 크레이트(Apache-2.0)의 시험 파일.

@@ -10,6 +10,7 @@ import '../cad/dwg_reader.dart';
 import 'cad_viewer_screen.dart';
 import 'dwg_flow.dart';
 import 'excel_viewer_screen.dart';
+import 'hwp_viewer_screen.dart';
 import 'text_viewer_screen.dart';
 import 'viewer_screen.dart';
 
@@ -18,7 +19,7 @@ class OpenHelper {
   static const _viewable = {DocKind.pdf, DocKind.image, DocKind.text};
 
   /// 앱 안에서 바로 보는 형식인지 (도면 제외)
-  static bool _canView(String name) => _viewable.contains(kindOf(name)) || isExcelFile(name);
+  static bool _canView(String name) => _viewable.contains(kindOf(name)) || isExcelFile(name) || isHwpFile(name);
 
   /// 두 번 눌러 같은 파일을 동시에 받다가 깨지는 일을 막는다.
   static bool _busy = false;
@@ -123,7 +124,7 @@ class OpenHelper {
   }
 
   /// 기기 파일 고르기.
-  static const _deviceExts = ['pdf', 'dwg', 'jpg', 'jpeg', 'png', 'webp', 'txt', 'csv', 'log', 'md', 'ini', 'json', 'xml', 'lsp', 'scr', 'xlsx', 'xlsm'];
+  static const _deviceExts = ['pdf', 'dwg', 'jpg', 'jpeg', 'png', 'webp', 'txt', 'csv', 'log', 'md', 'ini', 'json', 'xml', 'lsp', 'scr', 'xlsx', 'xlsm', 'hwp', 'hwpx'];
 
   static Future<void> pickFromDevice(BuildContext context) async {
     // 웹(아이폰): 확장자 제한을 걸면 DWG가 회색으로 막히는 경우가 있어 모든 파일을 보여준다.
@@ -196,7 +197,9 @@ class OpenHelper {
               ? TextViewerScreen(document: d)
               : isExcelFile(d.displayName)
                   ? ExcelViewerScreen(document: d)
-                  : ViewerScreen(document: d, notice: notice),
+                  : isHwpFile(d.displayName)
+                      ? HwpViewerScreen(document: d)
+                      : ViewerScreen(document: d, notice: notice),
     ));
   }
 
@@ -204,6 +207,9 @@ class OpenHelper {
   static bool isCadFile(String name) => p.extension(name).toLowerCase() == '.dwg';
 
   /// 앱 안 엑셀 보기로 여는 파일 (옛날 .xls는 아직 PDF 흐름)
+  /// 앱 안 한글 보기로 여는 파일
+  static bool isHwpFile(String name) => const {'.hwp', '.hwpx'}.contains(p.extension(name).toLowerCase());
+
   static bool isExcelFile(String name) => const {'.xlsx', '.xlsm'}.contains(p.extension(name).toLowerCase());
 
   static Future<void> _explainUnsupported(BuildContext context, RemoteEntry e) {
@@ -211,7 +217,7 @@ class OpenHelper {
     final msg = switch (e.kind) {
       DocKind.excel =>
         '옛날 엑셀 형식(.xls)은 아직 바로 볼 수 없어요. 엑셀에서 .xlsx로 저장하면 열려요.\n\n같은 폴더에 같은 이름의 PDF가 있으면 그걸 열어드려요.',
-      DocKind.hwp || DocKind.ppt =>
+      DocKind.ppt =>
         '$label 파일 직접 보기는 준비 중이에요.\n\n지금은 같은 폴더에 같은 이름의 PDF가 있으면 그걸 열어드려요.',
       _ => '이 형식은 아직 열 수 없어요.',
     };
