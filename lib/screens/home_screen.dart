@@ -307,7 +307,7 @@ class _DeviceTabState extends State<_DeviceTab> {
             if (mounted) setState(() {});
           },
           icon: const Icon(Icons.folder_open),
-          label: Text(LocalFs.isWeb ? '파일 열기 (도면 · PDF · 한글 · 엑셀 · 사진)' : '기기에서 파일 열기 (PDF · 한글 · 엑셀 · 사진 · TXT)'),
+          label: Text(LocalFs.isWeb ? '파일 열기 (도면 · PDF · 한글 · 엑셀 · 워드 · 사진)' : '기기에서 파일 열기 (PDF · 한글 · 엑셀 · 워드 · 사진)'),
         ),
         if (LocalFs.isWeb) ...[
           const SizedBox(height: 12),
@@ -361,6 +361,7 @@ class _FileTile extends StatelessWidget {
     DocKind.excel: Color(0xFF1E7A4C),
     DocKind.hwp: Color(0xFF0E7C86),
     DocKind.ppt: Color(0xFFC45A12),
+    DocKind.word: Color(0xFF2B579A),
     DocKind.image: Color(0xFF6B4FBB),
     DocKind.text: Color(0xFF495057),
     DocKind.other: Color(0xFF5B6875),

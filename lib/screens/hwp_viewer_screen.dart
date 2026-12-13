@@ -5,11 +5,12 @@ import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/file_item.dart';
+import '../services/docx_reader.dart';
 import '../services/hwp/hwp_reader.dart';
 import '../services/local_fs.dart';
 import '../widgets/wheel_pan.dart';
 
-/// 한글(.hwp, .hwpx) 보기. 쪽 나눔 없이 한 장으로 이어서 보여주고, 두 손가락으로 확대한다.
+/// 한글(.hwp, .hwpx)·워드(.docx) 보기. 쪽 나눔 없이 한 장으로 이어서 보여주고, 두 손가락으로 확대한다.
 class HwpViewerScreen extends StatefulWidget {
   const HwpViewerScreen({super.key, required this.document});
   final OpenedDocument document;
@@ -39,7 +40,8 @@ class _HwpViewerScreenState extends State<HwpViewerScreen> {
   Future<void> _load() async {
     try {
       final bytes = await LocalFs.readBytes(widget.document.localPath);
-      final doc = await compute(readHwp, bytes);
+      final word = widget.document.displayName.toLowerCase().endsWith('.docx');
+      final doc = await compute(word ? DocxReader.parse : readHwp, bytes);
       if (mounted) setState(() => _doc = doc);
     } on FormatException catch (e) {
       if (mounted) setState(() => _error = e.message);

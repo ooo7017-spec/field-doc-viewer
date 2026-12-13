@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'dart:typed_data';
 
+import 'package:field_doc_viewer/services/docx_reader.dart';
 import 'package:field_doc_viewer/services/hwp/aes128.dart';
 import 'package:field_doc_viewer/services/hwp/hwp_reader.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -37,5 +38,22 @@ void main() {
 
   test('한글이 아닌 파일', () {
     expect(() => readHwp(Uint8List.fromList(List.filled(600, 1))), throwsFormatException);
+  });
+
+  test('워드 DOCX: 스타일·표(세로·가로 합침)·그림', () {
+    final d = DocxReader.parse(File('test/fixtures/sample.docx').readAsBytesSync());
+    expect(d.plainText, contains('현장 안전 점검표'));
+    final title = d.blocks.whereType<HwpPara>().first;
+    expect(title.runs.first.size, greaterThan(14)); // 제목 스타일 크기
+    final red = d.blocks.whereType<HwpPara>().expand((p) => p.runs).firstWhere((r) => r.text == '중요');
+    expect(red.bold, isTrue);
+    expect(red.color, 0xFFC4321F);
+    final t = d.blocks.whereType<HwpTable>().single;
+    expect(t.rows, 4);
+    expect(t.cells.firstWhere((c) => c.row == 1 && c.col == 0).rowSpan, 2);
+    expect(t.cells.firstWhere((c) => c.row == 3 && c.col == 0).colSpan, 2);
+    expect(t.cells.first.fill, 0xFFD9E2F3);
+    expect(d.blocks.whereType<HwpImage>().single.bytes, isNotNull);
+    expect(d.plainText, contains('•  경사로'));
   });
 }
