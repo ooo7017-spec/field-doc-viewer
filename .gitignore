@@ -51,3 +51,8 @@ app.*.map.json
 *.jks
 *.keystore
 key.properties
+
+# 웹용 도면 읽기 부품 (빌드 결과물, native/wasm/build.sh 로 만듦)
+/web/dwg/dwgview.js
+/web/dwg/dwgview.wasm
+/native/wasm/build/

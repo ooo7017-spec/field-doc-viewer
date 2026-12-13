@@ -111,6 +111,20 @@ Check '와일드카드 글자 막기' ((Get-WildcardEscaped 'A-1#*') -eq 'A`-1`#
 Check '보정: 종이 크기 모르면 계산 안 함' ($null -eq (Get-ProbeOffset @(0, 0, 1111, 446, 1128, 458) 31537.5 334125 12615 8910 31537.5 334125))
 $o = Get-ProbeOffset @(2383.937, 1683.7795, 1111, 446, 1128, 458) 31537.5 334125 12615 8910 31537.5 334125
 Check ("보정: 실제 기록으로 계산하면 TARGET과 같음 ({0:0} / {1:0})" -f $o.DX, $o.DY) ([Math]::Abs($o.DX - 53765) -lt 1500 -and [Math]::Abs($o.DY - 288259) -lt 3000)
+# 실제 사례(목상고 A-201): 멀리 떨어진 개체 때문에 도면 범위가 68,130,124 x 276,449,482.
+# 도곽(A3 1/400 = 168,000 x 118,800) 6장 + 다른 블록 + 엄청 큰 후보 하나
+$mk = New-Object 'System.Collections.Generic.List[object]'
+foreach ($i in 0..5) { $mk.Add((NewC 'block' (168000 * $i) 0 (168000 * $i + 168000) 118800 'XR-FORM')) }
+$mk.Add((NewC 'block' 10000 5000 587972 163705 'XR_PLAN')); $mk.Add((NewC 'block' 20000 3000 130437 115917 'XR-NOTE')); $mk.Add((NewC 'block' 500 500 6100 5100 '표'))
+$mk.Add((NewC 'block' (-100000000) (-200000000) 119590416 81389506 '현황base'))
+$f = @(Select-Frames $mk.ToArray() 68130124 276449482)
+Check '떨어진 개체로 범위가 크면 그대로는 도곽 못 찾음' ($f.Count -eq 0)
+$r = Get-RobustExtents $mk.ToArray() 68130124 276449482
+Check ("범위 다시 잡기 ({0:N0} x {1:N0}, 뺀 것 {2}개)" -f $r.W, $r.H, $r.Outliers.Count) ($r.Changed -and $r.Outliers.Count -eq 1 -and $r.W -lt 1100000)
+$f = @(Select-Frames @($mk | Where-Object { $r.Outliers -notcontains $_ }) $r.W $r.H)
+Check "다시 잡은 범위로 도곽 6장 ($($f.Count)장)" ($f.Count -eq 6)
+$r2 = Get-RobustExtents $c 174100 129400
+Check '정상 도면은 범위 그대로' (-not $r2.Changed)
 Check '사각형 폴리선' (Test-RectCoords @(0,0, 10,0, 10,7, 0,7))
 Check '사다리꼴 아님' (-not (Test-RectCoords @(0,0, 10,0, 9,7, 0,7)))
 

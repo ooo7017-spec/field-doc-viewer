@@ -5,6 +5,7 @@ import 'package:path/path.dart' as p;
 import '../models/file_item.dart';
 import '../services/app_state.dart';
 import '../services/incoming_files.dart';
+import '../services/local_fs.dart';
 import '../services/nas_service.dart';
 import 'nas_settings_screen.dart';
 import 'open_helper.dart';
@@ -20,7 +21,8 @@ class HomeScreen extends StatefulWidget {
 }
 
 class _HomeScreenState extends State<HomeScreen> {
-  _Source _source = _Source.nas;
+  // 웹(아이폰)은 브라우저가 NAS(WebDAV)에 직접 접속할 수 없어 기기 파일만 (NAS는 '파일' 앱으로)
+  _Source _source = LocalFs.isWeb ? _Source.device : _Source.nas;
 
   @override
   void initState() {
@@ -45,7 +47,7 @@ class _HomeScreenState extends State<HomeScreen> {
     return Scaffold(
       appBar: AppBar(
         title: const Text('현장 문서', style: TextStyle(fontWeight: FontWeight.w700)),
-        actions: [
+        actions: LocalFs.isWeb ? null : [
           IconButton(
             tooltip: 'NAS 설정',
             icon: const Icon(Icons.settings_outlined),
@@ -53,7 +55,7 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
           const SizedBox(width: 8),
         ],
-        bottom: PreferredSize(
+        bottom: LocalFs.isWeb ? null : PreferredSize(
           preferredSize: const Size.fromHeight(64),
           child: Padding(
             padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
@@ -295,8 +297,21 @@ class _DeviceTabState extends State<_DeviceTab> {
             if (mounted) setState(() {});
           },
           icon: const Icon(Icons.folder_open),
-          label: const Text('기기에서 파일 열기 (PDF · 사진 · TXT)'),
+          label: Text(LocalFs.isWeb ? '파일 열기 (도면 · PDF · 사진 · TXT)' : '기기에서 파일 열기 (PDF · 사진 · TXT)'),
         ),
+        if (LocalFs.isWeb) ...[
+          const SizedBox(height: 12),
+          Container(
+            padding: const EdgeInsets.all(12),
+            decoration: BoxDecoration(color: const Color(0xFFEEF3FC), borderRadius: BorderRadius.circular(10)),
+            child: const Text(
+              '• 사무실 NAS 파일: 아이폰 \'파일\' 앱에 시놀로지(DS file / Synology Drive)를 연결해 두면 여기서 바로 고를 수 있어요.\n'
+              '• 외부참조가 있는 도면: 도면과 외부참조 파일을 함께 골라 주세요 (\'선택\'으로 여러 개).\n'
+              '• 사파리 공유 버튼 → \'홈 화면에 추가\'를 하면 앱처럼 쓸 수 있어요.',
+              style: TextStyle(fontSize: 13, height: 1.5),
+            ),
+          ),
+        ],
         const SizedBox(height: 24),
         const Text('최근 연 파일', style: TextStyle(fontSize: 15, fontWeight: FontWeight.w700)),
         const SizedBox(height: 8),
