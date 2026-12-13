@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'office_password.dart';
 import '../models/file_item.dart';
 import '../services/local_fs.dart';
 import '../services/xlsx_reader.dart';
@@ -38,7 +39,13 @@ class _ExcelViewerScreenState extends State<ExcelViewerScreen> {
 
   Future<void> _load() async {
     try {
-      final bytes = await LocalFs.readBytes(widget.document.localPath);
+      final raw = await LocalFs.readBytes(widget.document.localPath);
+      if (!mounted) return;
+      final bytes = await unlockOfficeFile(context, raw, widget.document.displayName);
+      if (bytes == null) {
+        if (mounted) setState(() => _error = officePasswordCancelled);
+        return;
+      }
       final book = await compute(XlsxBook.parse, bytes);
       if (mounted) setState(() => _book = book);
     } on FormatException catch (e) {

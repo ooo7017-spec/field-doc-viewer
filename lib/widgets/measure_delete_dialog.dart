@@ -47,7 +47,7 @@ Future<MeasureAction?> showMeasureDialog(BuildContext context,
       ],
     ),
   );
-  ctrl.dispose();
+  // ctrl은 창이 닫히는 동안에도 쓰여서 여기서 dispose하지 않는다 (가비지 수집에 맡김)
   if (r is MeasureRename && r.name == name.trim()) return null;
   return r;
 }

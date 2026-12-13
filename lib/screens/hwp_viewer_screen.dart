@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter/rendering.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'office_password.dart';
 import '../models/file_item.dart';
 import '../services/docx_reader.dart';
 import '../services/hwp/hwp_reader.dart';
@@ -40,8 +41,14 @@ class _HwpViewerScreenState extends State<HwpViewerScreen> {
 
   Future<void> _load() async {
     try {
-      final bytes = await LocalFs.readBytes(widget.document.localPath);
       final word = widget.document.displayName.toLowerCase().endsWith('.docx');
+      final raw = await LocalFs.readBytes(widget.document.localPath);
+      if (!mounted) return;
+      final bytes = word ? await unlockOfficeFile(context, raw, widget.document.displayName) : raw;
+      if (bytes == null) {
+        if (mounted) setState(() => _error = officePasswordCancelled);
+        return;
+      }
       final doc = await compute(word ? DocxReader.parse : readHwp, bytes);
       if (mounted) setState(() => _doc = doc);
     } on FormatException catch (e) {

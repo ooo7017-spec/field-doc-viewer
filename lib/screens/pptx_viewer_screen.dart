@@ -1,6 +1,7 @@
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'office_password.dart';
 import '../models/file_item.dart';
 import '../services/hwp/hwp_doc.dart';
 import '../services/local_fs.dart';
@@ -37,7 +38,13 @@ class _PptxViewerScreenState extends State<PptxViewerScreen> {
 
   Future<void> _load() async {
     try {
-      final bytes = await LocalFs.readBytes(widget.document.localPath);
+      final raw = await LocalFs.readBytes(widget.document.localPath);
+      if (!mounted) return;
+      final bytes = await unlockOfficeFile(context, raw, widget.document.displayName);
+      if (bytes == null) {
+        if (mounted) setState(() => _error = officePasswordCancelled);
+        return;
+      }
       final deck = await compute(PptxReader.parse, bytes);
       if (mounted) setState(() => _deck = deck);
     } on FormatException catch (e) {
