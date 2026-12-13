@@ -56,6 +56,13 @@ function Send-Result([string]$Path, [string]$Status, [string]$Message, $Pdfs = @
   Write-Json $Path ([ordered]@{ status = $Status; message = $Message; pdfs = @($Pdfs); finished = (Get-Date -Format 'yyyy-MM-ddTHH:mm:ssK') })
 }
 
+function Send-Beat([bool]$Busy = $false) {
+  foreach ($q in @($script:queues)) {
+    try { Write-Json (Join-Path $q '_heartbeat.json') ([ordered]@{ time = (Get-Date -Format 'yyyy-MM-ddTHH:mm:ssK'); pc = $env:COMPUTERNAME; busy = $Busy }) }
+    catch { if (-not $script:beatErr[$q]) { Log "살아 있음 표시를 못 남김 ($q): $($_.Exception.Message)"; $script:beatErr[$q] = $true } }
+  }
+}
+
 function Invoke-Request($File, [string]$Queue) {
   $id = $File.Name -replace '\.request\.json$', ''
   $resultPath = Join-Path $Queue ($id + '.result.json')
@@ -77,7 +84,13 @@ function Invoke-Request($File, [string]$Queue) {
     if ($cfg.visible) { $psArgs += '-Visible' }
     $start = Get-Date
     $p = Start-Process -FilePath 'powershell.exe' -ArgumentList $psArgs -WindowStyle Hidden -PassThru
-    if (-not $p.WaitForExit($timeoutMin * 60 * 1000)) {
+    # 변환하는 동안에도 30초마다 살아 있음 표시를 남긴다 (앱이 "꺼져 있다"고 오해하지 않게)
+    $deadline = $start.AddMinutes($timeoutMin); $done = $false
+    while (-not $done -and (Get-Date) -lt $deadline) {
+      $done = $p.WaitForExit(30000)
+      if (-not $done) { Send-Beat $true }
+    }
+    if (-not $done) {
       try { $p.Kill() } catch {}
       Get-Process -Name 'ZWCAD*' -ErrorAction SilentlyContinue | Where-Object { $_.StartTime -gt $start } | Stop-Process -Force -ErrorAction SilentlyContinue
       Log "시간 초과로 중단: $unc"
@@ -120,9 +133,7 @@ while ($true) {
       $lastQKey = $qKey
     }
     if (((Get-Date) - $beatAt).TotalSeconds -ge 60) {
-      foreach ($q in $queues) {
-        try { Write-Json (Join-Path $q '_heartbeat.json') ([ordered]@{ time = (Get-Date -Format 'yyyy-MM-ddTHH:mm:ssK'); pc = $env:COMPUTERNAME }) } catch { if (-not $beatErr[$q]) { Log "살아 있음 표시를 못 남김 ($q): $($_.Exception.Message)"; $beatErr[$q] = $true } }
-      }
+      Send-Beat $false
       $beatAt = Get-Date
     }
     foreach ($q in $queues) {
