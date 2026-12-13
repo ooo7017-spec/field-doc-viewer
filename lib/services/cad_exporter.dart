@@ -4,8 +4,8 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:intl/intl.dart';
-import 'package:material_ui/material_ui.dart' show Colors, Offset, Rect, Size;
-import 'package:syncfusion_flutter_pdf/pdf.dart';
+import 'package:material_ui/material_ui.dart' show Colors, Offset, Size;
+import 'package:pdf/pdf.dart' as pp;
 
 import '../cad/cad_render.dart';
 import '../models/cad_memo.dart';
@@ -44,72 +44,70 @@ class CadExporter {
       canvas.restore();
       CadMemoPainter(memo: memo, x: x).paint(canvas, viewSize);
       final image = await rec.endRecording().toImage(w, h);
-      final png = await image.toByteData(format: ui.ImageByteFormat.png);
+      final rgba = await image.toByteData(format: ui.ImageByteFormat.rawRgba);
       image.dispose();
-      if (png == null) throw Exception('화면을 그림으로 만들지 못했어요');
+      if (rgba == null) throw Exception('화면을 그림으로 만들지 못했어요');
 
       final fontBytes = (await rootBundle.load(_fontAsset)).buffer.asUint8List();
-      final pdf = PdfDocument();
-      try {
-        // A3 긴 변(1190pt)에 맞춘 페이지
-        final pw = w >= h ? 1190.0 : 1190.0 * w / h;
-        final ph = w >= h ? 1190.0 * h / w : 1190.0;
-        final section = pdf.sections!.add();
-        section.pageSettings.margins.all = 0;
-        section.pageSettings.size = Size(pw, ph);
-        section.pageSettings.orientation = pw >= ph ? PdfPageOrientation.landscape : PdfPageOrientation.portrait;
-        final page = section.pages.add();
-        page.graphics.drawImage(PdfBitmap(png.buffer.asUint8List()), Rect.fromLTWH(0, 0, pw, ph));
+      final pdf = pp.PdfDocument(compress: true);
+      // A3 긴 변(1190pt)에 맞춘 페이지
+      final pw = w >= h ? 1190.0 : 1190.0 * w / h;
+      final ph = w >= h ? 1190.0 * h / w : 1190.0;
+      final page = pp.PdfPage(pdf, pageFormat: pp.PdfPageFormat(pw, ph));
+      final img = pp.PdfImage(pdf, image: rgba.buffer.asUint8List(), width: w, height: h);
+      page.getGraphics().drawImage(img, 0, 0, pw, ph);
 
-        final pins = memo.items.where((e) => e.kind == CadItemKind.pin).toList()
-          ..sort((a, b) => a.number.compareTo(b.number));
-        final measures = memo.items.where((e) => e.kind == CadItemKind.distance || e.kind == CadItemKind.area).toList();
-        final notes = memo.items.where((e) => e.kind == CadItemKind.text).toList();
-        if (pins.isNotEmpty || measures.isNotEmpty || notes.isNotEmpty) {
-          final b = StringBuffer()
-            ..writeln(title)
-            ..writeln('만든 날: ${DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now())}  ·  치수는 도면 단위(mm)')
-            ..writeln();
-          if (pins.isNotEmpty) {
-            b.writeln('[위치 메모]');
-            for (final p in pins) {
-              b.writeln('${p.number}. ${p.text}');
-            }
-            b.writeln();
-          }
-          if (measures.isNotEmpty) {
-            b.writeln('[치수]');
-            for (var i = 0; i < measures.length; i++) {
-              b.writeln('${i + 1}. ${CadMeasure.label(measures[i])}');
-            }
-            b.writeln();
-          }
-          if (notes.isNotEmpty) {
-            b.writeln('[글자 메모]');
-            for (final n in notes) {
-              b.writeln('- ${n.text}');
-            }
-          }
-          final s2 = pdf.sections!.add();
-          s2.pageSettings.margins.all = 40;
-          s2.pageSettings.size = PdfPageSize.a4;
-          final p2 = s2.pages.add();
-          PdfTextElement(
-            text: b.toString(),
-            font: PdfTrueTypeFont(fontBytes, 11),
-            brush: PdfSolidBrush(PdfColor(0, 0, 0)),
-          ).draw(
-            page: p2,
-            bounds: Rect.fromLTWH(0, 0, p2.getClientSize().width, p2.getClientSize().height),
-            format: PdfLayoutFormat(layoutType: PdfLayoutType.paginate),
-          );
-        }
-        return Uint8List.fromList(await pdf.save());
-      } finally {
-        pdf.dispose();
+      final pins = memo.items.where((e) => e.kind == CadItemKind.pin).toList()
+        ..sort((a, b) => a.number.compareTo(b.number));
+      final measures = memo.items.where((e) => e.kind == CadItemKind.distance || e.kind == CadItemKind.area).toList();
+      final notes = memo.items.where((e) => e.kind == CadItemKind.text).toList();
+      if (pins.isNotEmpty || measures.isNotEmpty || notes.isNotEmpty) {
+        final lines = <String>[
+          title,
+          '만든 날: ${DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now())}  ·  치수는 도면 단위(mm)',
+          '',
+          if (pins.isNotEmpty) ...['[위치 메모]', for (final p in pins) '${p.number}. ${p.text}', ''],
+          if (measures.isNotEmpty) ...['[치수]', for (var i = 0; i < measures.length; i++) '${i + 1}. ${CadMeasure.label(measures[i])}', ''],
+          if (notes.isNotEmpty) ...['[글자 메모]', for (final n in notes) '- ${n.text}'],
+        ];
+        _listPages(pdf, pp.PdfTtfFont(pdf, ByteData.sublistView(fontBytes)), lines);
       }
+      return Uint8List.fromList(await pdf.save());
     } finally {
       r.dispose();
+    }
+  }
+
+  /// A4 페이지들에 글 목록 (줄바꿈·페이지 넘김)
+  static void _listPages(pp.PdfDocument pdf, pp.PdfTtfFont font, List<String> lines) {
+    const pw = 595.0, ph = 842.0, margin = 40.0, fs = 11.0, lh = fs * 1.6;
+    const maxW = pw - margin * 2;
+    double width(String t) => font.stringMetrics(t).width * fs;
+    final wrapped = <String>[];
+    for (final l in lines) {
+      for (final para in l.split('\n')) {
+        var rest = para;
+        while (width(rest) > maxW && rest.length > 1) {
+          var k = rest.length - 1;
+          while (k > 1 && width(rest.substring(0, k)) > maxW) {
+            k--;
+          }
+          wrapped.add(rest.substring(0, k));
+          rest = rest.substring(k);
+        }
+        wrapped.add(rest);
+      }
+    }
+    pp.PdfGraphics? g;
+    var y = 0.0;
+    for (final l in wrapped) {
+      if (g == null || y < margin + lh) {
+        g = pp.PdfPage(pdf, pageFormat: const pp.PdfPageFormat(pw, ph)).getGraphics();
+        g.setFillColor(const pp.PdfColor(0, 0, 0));
+        y = ph - margin - fs;
+      }
+      if (l.isNotEmpty) g.drawString(font, fs, l, margin, y);
+      y -= lh;
     }
   }
 }

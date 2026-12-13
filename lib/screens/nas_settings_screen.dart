@@ -1,3 +1,4 @@
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:material_ui/material_ui.dart';
 
 import '../services/app_state.dart';
@@ -20,6 +21,7 @@ class _NasSettingsScreenState extends State<NasSettingsScreen> {
   final _convert = TextEditingController();
   bool _busy = false;
   bool _hidePass = true;
+  bool _direct = false;
   String? _result;
   bool _ok = false;
 
@@ -34,6 +36,7 @@ class _NasSettingsScreenState extends State<NasSettingsScreen> {
         _pass.text = s.password;
         _memo.text = s.memoFolder;
         _convert.text = s.convertFolder;
+        _direct = s.direct;
       });
     });
   }
@@ -58,7 +61,7 @@ class _NasSettingsScreenState extends State<NasSettingsScreen> {
       convert = convert.substring(0, convert.length - 1);
     }
     if (convert.isNotEmpty && !convert.startsWith('/')) convert = '/$convert';
-    return NasSettings(url: url, user: _user.text.trim(), password: _pass.text, memoFolder: memo, convertFolder: convert);
+    return NasSettings(url: url, user: _user.text.trim(), password: _pass.text, memoFolder: memo, convertFolder: convert, direct: _direct);
   }
 
   Future<bool> _test() async {
@@ -167,6 +170,20 @@ class _NasSettingsScreenState extends State<NasSettingsScreen> {
                     border: OutlineInputBorder(),
                   ),
                 ),
+                if (kIsWeb) ...[
+                  const SizedBox(height: 8),
+                  SwitchListTile(
+                    contentPadding: EdgeInsets.zero,
+                    value: _direct,
+                    onChanged: (v) => setState(() => _direct = v),
+                    title: const Text('중계 없이 직접 연결'),
+                    subtitle: Text(
+                      _direct
+                          ? 'NAS에서 이 사이트 접속(CORS)을 허용해 둔 경우에만 켜세요.'
+                          : '웹 버전은 브라우저 보안 규칙 때문에 이 사이트의 중계를 거쳐 NAS에 연결해요. 아이디·비밀번호는 전달만 하고 저장하지 않아요.',
+                    ),
+                  ),
+                ],
                 const SizedBox(height: 20),
                 if (_result != null)
                   Container(

@@ -57,6 +57,42 @@
 - NAS 직접 연결(웹): 시놀로지 역방향 프록시에 CORS 헤더 추가하는 방법 검토 필요
 - 한글·엑셀·PPT: 웹에서는 같은 이름 PDF를 직접 고르는 방식부터
 
+## 오픈소스 전환 (2026-12-13, 브랜치 `claude/project-thread-l76mdk`, PR 3 위)
+
+- 사용자가 저장소를 공개(오픈소스)로 바꾸려 함 → 비밀값 점검: 키·비밀번호 없음. `pc-converter`에 회사 NAS 이름(`ecodaoom_nas`)·내부 IP 예시, 테스트에 현장 이름 예시 있음 (사용자에게 알림)
+- **Syncfusion 제거**: GPL(LibreDWG)과 함께 배포 불가라서. 사본 PDF는 `lib/services/pdf_edit/`(직접 만든 PDF 읽기·증분 저장) +
+  `pdf` 패키지(Apache-2.0)로 메모를 그린 "덧그림 PDF"를 원본 페이지에 Form XObject로 얹음. 핀은 Circle 주석(모양 포함)
+- 암호(권한 잠금) PDF는 pdfrx `encodePdf(removeSecurity: true)`로 잠금 푼 뒤 합침
+- 시험: PDFium·poppler·pypdf로 11가지 PDF(pypdf·LaTeX·cairo 상호참조 스트림·LibreOffice·크롬·깨진 xref·암호) 확인, 웹에서도 사본 저장 확인
+- 라이선스: GPL-3.0 (`LICENSE`), README에 부품 라이선스 표
+- 다음: 공개 전환 후 NAS 중계(Cloudflare Pages Functions, 사용자별 NAS 주소) — 내부 IP 차단, WebDAV 메서드만 통과, 비밀번호 저장 안 함
+
+## 웹에서 NAS 연결 (중계) — 2026-12-13
+
+- `functions/dav/[[path]].js` (Cloudflare Pages Functions): 앱이 같은 사이트의 `/dav/<경로>`로 보내면 `X-Fdv-Target`
+  머리글의 NAS 주소로 전달. NAS 주소는 사용자마다 설정 화면에서 넣음(코드에 고정 없음)
+  - 막는 것: 사설·내부 IP, localhost·.local, 아이디 없는 요청, 다른 사이트에서 온 요청, WebDAV 외 요청
+  - 비밀번호(Authorization)는 전달만, 저장·기록 안 함. `WWW-Authenticate`는 안 넘겨 브라우저 로그인 창이 안 뜨게
+- `wrangler.toml`의 `compatibility_date`가 2024-09-02 이후라야 5006 같은 포트로 접속됨 (`allow_custom_ports`)
+- 앱: `WebDavClient(relay: true)` (웹 + 설정의 "중계 없이 직접 연결" 꺼짐). 웹에서도 홈에 "사무실 NAS" 탭 보임
+- 로컬 시험: `wsgidav`(포트 5006) + `/etc/hosts`에 가짜 도메인 + `npx wrangler pages dev build/web` → 연결·목록·DWG 열기·
+  PDF 메모 사본 NAS 저장까지 확인
+
 ## 사용자 정보
 
 - 개발자가 아님. 한국어로 쉽게 설명. 키·비밀번호는 채팅에 붙이지 말고 GitHub 비밀값으로만.
+
+## 주소 옮기기 (2026-12-13)
+
+- 웹 주소는 **ecoviewer.pages.dev** (Cloudflare Pages 프로젝트 `ecoviewer`). `web.yml`이 배포할 때 실제 주소를 Cloudflare API로 확인해 로그에 `웹 주소:`로 남긴다.
+- 예전 `field-doc-viewer.pages.dev`에도 같은 앱을 올리되 `site.js`의 `moveTo`를 새 주소로 넣는다. 열면 저장된 데이터가 없으면 바로 새 주소로 이동하고, 있으면 "설정·메모 옮기고 새 주소로 가기" 화면이 뜬다 (새 창을 열어 postMessage로 넘김, `trusted` 주소에서 온 것만 받음).
+- 브라우저 저장소는 주소마다 따로라서, 앱의 홈 화면 ⚙ 옆 **백업 · 이사**에서 `.fdvbak` 파일로 저장·불러오기 할 수 있다 (NAS 비밀번호는 파일에 넣지 않음. 창 넘기기 방식은 비밀번호까지 넘김).
+- 아이폰 홈 화면 앱은 사파리와 저장소가 따로라서, 창 넘기기 대신 백업 파일 방식을 쓰라고 안내한다.
+- **나중에 도메인을 사면:** Cloudflare에서 `ecoviewer` 프로젝트에 도메인 연결 → GitHub 저장소 Settings → Secrets and variables → Actions → Variables에 `FDV_MOVE_TO = https://새도메인` → 다시 배포. 그러면 ecoviewer.pages.dev와 예전 주소가 둘 다 새 도메인으로 안내한다.
+
+## 엑셀·한글 보기 (2026-12-13)
+
+- 엑셀 `.xlsx`: `lib/services/xlsx_reader.dart` + `lib/screens/excel_viewer_screen.dart` (보이는 칸만 그림). 옛날 `.xls`는 아직 안 됨.
+- 한글 `.hwp`(5.0)·`.hwpx`: `lib/services/hwp/` (복합 문서 읽기, 레코드 해석, 배포용 문서 AES-128 풀기) + `lib/screens/hwp_viewer_screen.dart`. 쪽 나눔 없이 이어서 보여주고, 표 높이는 내용에 맞춰 늘린다. 머리말·꼬리말·각주·도형·수식은 아직 안 보임. WMF 그림은 회색 칸.
+- 워드 `.docx`: `lib/services/docx_reader.dart` (한글 보기 화면 재사용). 파워포인트 `.pptx`: `lib/services/pptx_reader.dart` + `lib/screens/pptx_viewer_screen.dart` (자리표시자 위치·글자 크기는 레이아웃·마스터에서 물려받음, 도형 모양·차트는 안 보임). 옛날 .doc·.ppt는 아직 안 됨.
+- 시험 파일 `test/fixtures/work_report.hwp`는 hwp 크레이트(Apache-2.0)의 시험 파일.

@@ -1,13 +1,13 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
 import 'package:path/path.dart' as p;
-import 'package:path_provider/path_provider.dart';
 
 import '../models/file_item.dart';
 import 'app_store.dart';
+import 'local_fs.dart';
 import 'webdav.dart';
 
 /// 시놀로지 NAS에 WebDAV로 접속해 파일을 보고, 내려받고, 올린다.
@@ -17,6 +17,8 @@ class NasService {
           baseUrl: settings.url,
           user: settings.user,
           password: settings.password,
+          // 웹: 브라우저가 NAS에 바로 못 가므로 이 사이트의 중계(/dav/)를 거친다
+          relay: kIsWeb && !settings.direct,
         );
 
   final NasSettings settings;
@@ -60,10 +62,8 @@ class NasService {
   /// NAS 파일을 기기 보관함에 내려받고 그 경로를 돌려준다.
   /// 중간에 끊기면 한 번 더 시도하고, 그래도 안 되면 예전에 받아 둔 파일이 있으면 그걸 쓴다.
   Future<String> download(String remotePath, {void Function(int, int)? onProgress}) async {
-    final cacheRoot = await getApplicationSupportDirectory();
-    final safe = remotePath.split('/').where((s) => s.isNotEmpty).join(Platform.pathSeparator);
-    final local = p.join(cacheRoot.path, 'nas_cache', safe);
-    await Directory(p.dirname(local)).create(recursive: true);
+    final safe = remotePath.split('/').where((s) => s.isNotEmpty).join(LocalFs.separator);
+    final local = p.join(await LocalFs.appDir(), 'nas_cache', safe);
     Object? lastError;
     for (var attempt = 0; attempt < 2; attempt++) {
       try {
@@ -74,7 +74,7 @@ class NasService {
         if (e is DavHttpException) break; // 권한·없는 파일은 다시 해도 같음
       }
     }
-    if (await File(local).exists() && await File(local).length() > 0) return local;
+    if (await LocalFs.length(local) > 0) return local;
     throw NasException(describeError(lastError!));
   }
 
@@ -131,6 +131,7 @@ class NasService {
   static String describeError(Object e) {
     if (e is NasException) return e.message;
     if (e is DavHttpException) {
+      if (e.detail != null) return e.detail!;
       return switch (e.status) {
         401 => '아이디 또는 비밀번호가 맞지 않아요.',
         403 => '이 폴더에 접근할 권한이 없어요. NAS 공유 폴더 권한을 확인해 주세요.',
@@ -141,7 +142,7 @@ class NasService {
     if (e is DavIncompleteException) return '파일을 끝까지 받지 못했어요. 신호가 좋은 곳에서 다시 열어 주세요.';
     if (e is DioException) {
       final inner = e.error;
-      if (inner is HandshakeException || '$inner'.contains('CERTIFICATE')) {
+      if ('${inner.runtimeType}'.contains('Handshake') || '$inner'.contains('CERTIFICATE')) {
         return 'NAS의 보안 인증서를 확인할 수 없어요. DSM에서 Let\'s Encrypt 인증서를 설정해 주세요.';
       }
       return switch (e.type) {
@@ -149,7 +150,9 @@ class NasService {
         DioExceptionType.receiveTimeout ||
         DioExceptionType.sendTimeout =>
           'NAS 응답이 너무 느려요. 신호가 좋은 곳에서 다시 시도해 주세요.',
-        DioExceptionType.connectionError => 'NAS에 연결할 수 없어요. 주소와 인터넷 연결을 확인해 주세요.',
+        DioExceptionType.connectionError => kIsWeb
+            ? 'NAS에 연결할 수 없어요. 주소와 인터넷 연결을 확인해 주세요. ("중계 없이 직접 연결"을 켰다면 NAS에서 이 사이트 접속(CORS)을 허용해야 해요.)'
+            : 'NAS에 연결할 수 없어요. 주소와 인터넷 연결을 확인해 주세요.',
         _ => 'NAS 연결 중 문제가 생겼어요: ${e.message ?? e.type.name}',
       };
     }

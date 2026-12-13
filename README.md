@@ -55,18 +55,30 @@ GitHub 저장소 → Settings → Secrets and variables → Actions → **New re
 ## 개발자용
 
 - Flutter 3.50.2 (Dart 3.14)
-- 주요 패키지: `pdfrx`(PDF 표시), `syncfusion_flutter_pdf`(사본 PDF에 메모 합치기), `webdav_client`(NAS), `file_picker`, `flutter_secure_storage`
+- 주요 패키지: `pdfrx`(PDF 표시), `pdf`(사본에 메모 그리기), `dio`(NAS WebDAV), `file_picker`, `flutter_secure_storage`
+- 사본 PDF 만들기: `lib/services/pdf_edit/` — 원본은 그대로 두고 메모 그림과 핀 주석만 파일 끝에 덧붙인다(증분 저장)
 - 실행: `flutter pub get && flutter run`
 - 테스트: `flutter test`
 
-### 라이선스 참고
+### 라이선스
 
-- **GNU LibreDWG (GPLv3)**: 도면 읽기 부품에 들어 있다. GPL은 회사 안에서 직원끼리 쓰는 것은 "배포"로 보지 않으므로 사내 APK 배포는 문제없다.
-  플레이스토어 등 외부 공개 배포 때는 (1) 앱 전체 소스를 GPLv3로 공개하고 GPL과 맞지 않는 부품(Syncfusion PDF)을 바꾸거나,
-  (2) `native/dwgview.c`의 읽기 엔진을 상용 엔진(ODA Drawings SDK 등)으로 바꿔야 한다. 앱은 `dv_export`/`dv_free` 두 함수와 DWV 형식만 쓰므로 (2)는 이 폴더만 바꾸면 된다.
+이 앱은 **GNU GPL 버전 3**(`LICENSE`)으로 공개합니다. 도면 읽기에 GPLv3인 GNU LibreDWG를 쓰기 때문에 앱 전체가 GPLv3입니다.
+고쳐서 다시 배포할 때도 소스를 같은 조건으로 공개해야 합니다.
 
-- `syncfusion_flutter_pdf`는 Syncfusion 라이선스를 따릅니다. 연 매출 100만 달러 미만·개발자 5명 이하 등의 조건이면 무료 커뮤니티 라이선스를 받을 수 있습니다. 배포 전에 조건을 확인하세요.
-- 글자 메모용 글꼴 나눔고딕은 SIL Open Font License(`assets/fonts/NanumGothic-OFL.txt`)입니다.
+함께 쓰는 부품 (모두 GPLv3와 함께 쓸 수 있는 라이선스):
+
+| 부품 | 쓰는 곳 | 라이선스 |
+| --- | --- | --- |
+| GNU LibreDWG (`native/libredwg`) | DWG 읽기 (안드로이드·웹) | GPL-3.0 이상 |
+| pdfrx / PDFium | PDF 보기 | MIT / BSD-3·Apache-2.0 |
+| pdf (DavBfr) | 사본 PDF에 메모 그리기 | Apache-2.0 |
+| archive | PDF 압축 풀기 | MIT |
+| dio, file_picker, xml, cp949_codec, flutter_secure_storage | NAS·파일·글자 | MIT / BSD |
+| Flutter, shared_preferences, path_provider, intl, crypto | 앱 바탕 | BSD-3 |
+| 나눔고딕 (`assets/fonts`) | 도면·메모 글자 | SIL OFL 1.1 (`assets/fonts/NanumGothic-OFL.txt`) |
+
+- "DWG"는 파일 형식 이름으로만 씁니다. AutoCAD·Autodesk 이름과 로고는 쓰지 않으며, 이 앱은 Autodesk와 관계가 없습니다.
+- 사무실 PC 변환기(`pc-converter/`)는 사용자가 따로 가진 ZWCAD로 PDF를 출력하는 스크립트이고, ZWCAD 자체는 포함하지 않습니다.
 
 ## 다음 단계 (2단계 예정)
 

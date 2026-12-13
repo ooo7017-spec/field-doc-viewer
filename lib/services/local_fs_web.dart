@@ -63,6 +63,22 @@ class LocalFs {
     } catch (_) {}
   }
 
+  static Future<int> length(String path) async {
+    if (!await exists(path)) return 0;
+    try {
+      return (await readBytes(path)).length;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  static Future<void> rename(String from, String to) async {
+    await writeBytes(to, await readBytes(from));
+    await delete(from);
+  }
+
+  static String get separator => '/';
+
   static Future<String?> findIgnoreCase(String path) async {
     if (await exists(path)) return path;
     final dir = p.posix.dirname(path).toLowerCase();
