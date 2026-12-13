@@ -15,6 +15,7 @@ import '../widgets/memo_painter.dart';
 import '../widgets/pin_widgets.dart';
 import '../widgets/save_copy_sheet.dart';
 import '../widgets/scale_dialogs.dart';
+import '../widgets/shape_options.dart';
 
 /// 문서 보기 + 메모 화면.
 ///
@@ -45,6 +46,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   int _page = 1; // 1부터
   MemoTool _tool = MemoTool.pen;
   Color _color = penColors.first;
+  final ShapeSettings _shape = ShapeSettings();
   int _repaint = 0;
   int? _focusedPin;
   Timer? _focusTimer;
@@ -557,6 +559,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
                     onPlace: _place,
                     draft: _draft,
                     onMeasureDone: _measureDone,
+                    shape: _shape,
                   )
                 else
                   IgnorePointer(
@@ -585,6 +588,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final tools = [
       (MemoTool.pen, Icons.edit, '펜'),
       (MemoTool.highlighter, Icons.border_color, '형광펜'),
+      (MemoTool.shape, Icons.category_outlined, '도형'),
       (MemoTool.text, Icons.text_fields, '글자'),
       (MemoTool.pin, Icons.push_pin_outlined, '핀'),
       (MemoTool.measure, Icons.straighten, '치수'),
@@ -616,6 +620,16 @@ class _ViewerScreenState extends State<ViewerScreen> {
               ]),
               if (_tool == MemoTool.measure)
                 _measureBar()
+              else if (_tool == MemoTool.shape)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 720),
+                  child: ShapeOptionsBar(
+                    settings: _shape,
+                    lineColor: _color,
+                    onChanged: () => setState(() {}),
+                    onLineColor: (c) => setState(() => _color = c),
+                  ),
+                )
               else if (_tool != MemoTool.eraser)
                 Wrap(spacing: 0, crossAxisAlignment: WrapCrossAlignment.center, children: [
                   for (final c in colors)

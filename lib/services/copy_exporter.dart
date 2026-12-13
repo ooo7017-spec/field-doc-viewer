@@ -6,6 +6,7 @@ import 'package:material_ui/material_ui.dart' show Color, Offset, Rect, Size;
 import 'package:syncfusion_flutter_pdf/pdf.dart';
 
 import '../models/annotation.dart';
+import '../models/memo_shape.dart';
 import 'local_fs.dart';
 import '../widgets/memo_painter.dart';
 
@@ -30,6 +31,9 @@ class CopyExporter {
         final g = page.graphics;
         g.save();
         _applyRotation(g, page, size);
+        for (final sh in pm.shapes) {
+          _drawShape(g, size, sh);
+        }
         for (final s in pm.strokes) {
           _drawStroke(g, size, s);
         }
@@ -206,6 +210,39 @@ class CopyExporter {
       bounds: box,
       format: PdfStringFormat(alignment: PdfTextAlignment.center, lineAlignment: PdfVerticalAlignment.middle),
     );
+  }
+
+  static void _drawShape(PdfGraphics g, Size size, ShapeNote sh) {
+    Offset px(Offset o) => Offset(o.dx * size.width, o.dy * size.height);
+    final a = px(sh.a), b = px(sh.b);
+    final w = sh.width * size.width;
+    final pen = PdfPen(_c(sh.color), width: w, lineCap: PdfLineCap.round, lineJoin: PdfLineJoin.round);
+    final fill = sh.fill;
+    void filled(void Function(PdfBrush brush) draw) {
+      if (fill == null) return;
+      g.save();
+      g.setTransparency(fill.a);
+      draw(PdfSolidBrush(_c(fill.withValues(alpha: 1))));
+      g.restore();
+    }
+
+    switch (sh.kind) {
+      case ShapeKind.line:
+        g.drawLine(pen, a, b);
+      case ShapeKind.arrow:
+        final head = arrowHead(a, b, w);
+        g.drawLine(pen, a, (head[1] + head[2]) / 2);
+        g.drawPolygon(head, brush: PdfSolidBrush(_c(sh.color)));
+      case ShapeKind.ellipse:
+        final r = Rect.fromPoints(a, b);
+        filled((br) => g.drawEllipse(r, brush: br));
+        g.drawEllipse(r, pen: pen);
+      case ShapeKind.rect:
+      case ShapeKind.triangle:
+        final pts = shapePolygon(sh.kind, a, b)!;
+        filled((br) => g.drawPolygon(pts, brush: br));
+        g.drawPolygon(pts, pen: pen);
+    }
   }
 
   static void _drawNote(PdfGraphics g, Size size, TextNote n) {

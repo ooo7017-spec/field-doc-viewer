@@ -3,6 +3,7 @@ import 'dart:math' as math;
 import 'package:material_ui/material_ui.dart';
 
 import '../models/cad_memo.dart';
+import '../models/memo_shape.dart';
 
 /// 도면 좌표 → 화면 좌표: ((x - ox) * s + tx, -(y - oy) * s + ty)
 class CadXform {
@@ -26,7 +27,10 @@ class CadDraft {
 }
 
 class CadMemoPainter extends CustomPainter {
-  CadMemoPainter({required this.memo, required this.x, this.draft, this.pinScale = 1, this.revision = 0});
+  CadMemoPainter({required this.memo, required this.x, this.draft, this.activeShape, this.pinScale = 1, this.revision = 0});
+
+  /// 그리는 중인 도형
+  final CadItem? activeShape;
 
   final CadMemo memo;
   final CadXform x;
@@ -40,8 +44,16 @@ class CadMemoPainter extends CustomPainter {
   void paint(Canvas canvas, Size size) {
     canvas.save();
     canvas.clipRect(Offset.zero & size);
+    for (final e in [...memo.items, ?activeShape]) {
+      if (e.kind == CadItemKind.shape && e.shape != null && e.points.length >= 2) {
+        paintShape(canvas, e.shape!, x.toScreen(e.points[0]), x.toScreen(e.points[1]), e.color, e.fill,
+            math.max(e.size * x.s, 1.0));
+      }
+    }
     for (final e in memo.items) {
       switch (e.kind) {
+        case CadItemKind.shape:
+          break;
         case CadItemKind.stroke:
           _stroke(canvas, e);
         case CadItemKind.distance:
@@ -225,6 +237,7 @@ class CadMemoPainter extends CustomPainter {
   bool shouldRepaint(CadMemoPainter old) =>
       old.revision != revision ||
       old.draft != draft ||
+      old.activeShape != activeShape ||
       old.x.s != x.s ||
       old.x.tx != x.tx ||
       old.x.ty != x.ty ||

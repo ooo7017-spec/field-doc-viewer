@@ -1,8 +1,10 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'memo_shape.dart';
+
 /// 메모 도구 종류.
-enum MemoTool { pen, highlighter, text, pin, measure, eraser }
+enum MemoTool { pen, highlighter, shape, text, pin, measure, eraser }
 
 /// 치수 재기 종류.
 enum MeasureKind { distance, slope, area }
@@ -131,6 +133,39 @@ class Measure {
       );
 }
 
+/// 도형 메모 (선, 화살표, 사각형, 삼각형, 원). 두 점은 비율 좌표(끌기 시작·끝).
+class ShapeNote {
+  ShapeNote({required this.kind, required this.a, required this.b, required this.color, this.fill, required this.width});
+
+  final ShapeKind kind;
+  final Offset a, b;
+  final Color color;
+
+  /// 채우기 색 (투명도 포함). null이면 채우기 없음
+  final Color? fill;
+
+  /// 선 굵기 (페이지 가로 길이 대비 비율)
+  final double width;
+
+  Map<String, dynamic> toJson() => {
+        'k': kind.name,
+        'a': _offJ(a),
+        'b': _offJ(b),
+        'c': color.toARGB32(),
+        if (fill != null) 'f': fill!.toARGB32(),
+        'w': width,
+      };
+
+  factory ShapeNote.fromJson(Map<String, dynamic> j) => ShapeNote(
+        kind: ShapeKind.values.byName(j['k'] as String),
+        a: _off(j['a'] as List),
+        b: _off(j['b'] as List),
+        color: Color(j['c'] as int),
+        fill: j['f'] == null ? null : Color(j['f'] as int),
+        width: (j['w'] as num).toDouble(),
+      );
+}
+
 /// 페이지 축척. [mmPerWidth]는 "페이지 가로 전체가 실제로 몇 mm인지".
 typedef PageScale = ({double mmPerWidth, String label});
 
@@ -215,9 +250,10 @@ class PageMemo {
   final List<TextNote> notes = [];
   final List<PinNote> pins = [];
   final List<Measure> measures = [];
+  final List<ShapeNote> shapes = [];
   PageScale? scale;
 
-  bool get isEmpty => strokes.isEmpty && notes.isEmpty && pins.isEmpty && measures.isEmpty;
+  bool get isEmpty => strokes.isEmpty && notes.isEmpty && pins.isEmpty && measures.isEmpty && shapes.isEmpty;
 
   /// 저장할 것이 아무것도 없는지 (축척만 있어도 보관한다)
   bool get isBlank => isEmpty && scale == null;
@@ -227,6 +263,7 @@ class PageMemo {
         'n': notes.map((e) => e.toJson()).toList(),
         'p': pins.map((e) => e.toJson()).toList(),
         'm': measures.map((e) => e.toJson()).toList(),
+        if (shapes.isNotEmpty) 'sh': shapes.map((e) => e.toJson()).toList(),
         if (scale != null) 'sc': {'mm': scale!.mmPerWidth, 'l': scale!.label},
       };
 
@@ -237,6 +274,7 @@ class PageMemo {
       ..notes.addAll((j['n'] as List? ?? []).map((e) => TextNote.fromJson(e as Map<String, dynamic>)))
       ..pins.addAll((j['p'] as List? ?? []).map((e) => PinNote.fromJson(e as Map<String, dynamic>)))
       ..measures.addAll((j['m'] as List? ?? []).map((e) => Measure.fromJson(e as Map<String, dynamic>)))
+      ..shapes.addAll((j['sh'] as List? ?? []).map((e) => ShapeNote.fromJson(e as Map<String, dynamic>)))
       ..scale = sc == null ? null : (mmPerWidth: (sc['mm'] as num).toDouble(), label: sc['l'] as String);
   }
 }
@@ -289,6 +327,11 @@ class DocumentMemo {
     page(pageIndex).pins.add(pin);
     _history.add(_HistoryEntry.added(pageIndex, pin));
     return pin;
+  }
+
+  void addShape(int pageIndex, ShapeNote sh) {
+    page(pageIndex).shapes.add(sh);
+    _history.add(_HistoryEntry.added(pageIndex, sh));
   }
 
   void addMeasure(int pageIndex, Measure m) {
@@ -348,6 +391,15 @@ class DocumentMemo {
         return true;
       }
     }
+    for (var i = p.shapes.length - 1; i >= 0; i--) {
+      final sh = p.shapes[i];
+      // 가로·세로 비율이 달라도 대략 맞도록 비율 좌표 그대로 거리 계산
+      if (shapeDistance(sh.kind, sh.a, sh.b, point, filled: sh.fill != null) <= radius + sh.width) {
+        p.shapes.removeAt(i);
+        _history.add(_HistoryEntry.removed(pageIndex, sh, i));
+        return true;
+      }
+    }
     for (var i = p.strokes.length - 1; i >= 0; i--) {
       final s = p.strokes[i];
       if (s.points.any((q) => (q - point).distance <= radius + s.width)) {
@@ -377,12 +429,14 @@ class DocumentMemo {
       if (item is Stroke) p.strokes.remove(item);
       if (item is TextNote) p.notes.remove(item);
       if (item is PinNote) p.pins.remove(item);
+      if (item is ShapeNote) p.shapes.remove(item);
     } else {
       final i = h.index!;
       if (item is Measure) p.measures.insert(i.clamp(0, p.measures.length), item);
       if (item is Stroke) p.strokes.insert(i.clamp(0, p.strokes.length), item);
       if (item is TextNote) p.notes.insert(i.clamp(0, p.notes.length), item);
       if (item is PinNote) p.pins.insert(i.clamp(0, p.pins.length), item);
+      if (item is ShapeNote) p.shapes.insert(i.clamp(0, p.shapes.length), item);
     }
   }
 

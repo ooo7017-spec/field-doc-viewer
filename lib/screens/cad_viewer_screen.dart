@@ -13,6 +13,7 @@ import '../cad/cad_snap.dart';
 import '../cad/dwv.dart';
 import '../models/cad_memo.dart';
 import '../models/file_item.dart';
+import '../models/memo_shape.dart';
 import '../services/cad_exporter.dart';
 import '../services/cad_memo_store.dart';
 import '../services/nas_service.dart';
@@ -20,9 +21,10 @@ import '../widgets/cad_memo_painter.dart';
 import '../widgets/color_palette.dart';
 import '../widgets/pin_widgets.dart' show askMemoText;
 import '../widgets/save_copy_sheet.dart';
+import '../widgets/shape_options.dart';
 
 /// 메모·치수 도구
-enum _Tool { hand, distance, area, pin, text, pen, eraser }
+enum _Tool { hand, distance, area, pin, text, pen, shape, eraser }
 
 /// DWG 도면 보기 (확대·이동, 외부참조, 모델/배치 탭).
 class CadViewerScreen extends StatefulWidget {
@@ -92,6 +94,8 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
   Offset? _aim;
   int? _aimKind;
   CadItem? _drawing; // 그리는 중인 펜 선
+  CadItem? _shapeDraft; // 그리는 중인 도형
+  final ShapeSettings _shapeSet = ShapeSettings();
   bool _toolGesture = false; // 한 손가락 도구 동작 중 (확대·이동 아님)
   Offset _downAt = Offset.zero;
   bool _moved = false;
@@ -280,6 +284,19 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
         children: [
           if (_memoMode && _doc != null) _hintBar(),
           Expanded(child: ColoredBox(color: bg, child: _body())),
+          if (_memoMode && _doc != null && _tool == _Tool.shape)
+            Material(
+              elevation: 2,
+              child: SizedBox(
+                height: 48,
+                child: ShapeOptionsBar(
+                  settings: _shapeSet,
+                  lineColor: _color,
+                  onChanged: () => setState(() {}),
+                  onLineColor: (c) => setState(() => _color = c),
+                ),
+              ),
+            ),
           if (_memoMode && _doc != null) _memoBar(),
           if (_doc != null && _layouts.isNotEmpty && !_memoMode) _tabs(),
         ],
@@ -387,6 +404,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
                     x: _x,
                     revision: _rev,
                     draft: _draftView(),
+                    activeShape: _shapeDraft,
                   )
                 : null,
           ),
@@ -498,7 +516,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
     ));
   }
 
-  bool get _isDragTool => _tool == _Tool.pen || _tool == _Tool.distance || _tool == _Tool.area;
+  bool get _isDragTool => _tool == _Tool.pen || _tool == _Tool.shape || _tool == _Tool.distance || _tool == _Tool.area;
 
   /// 바꾸기 전 상태를 되돌리기 목록에 넣는다
   void _pushUndo() {
@@ -566,6 +584,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
     _aim = null;
     _aimKind = null;
     _drawing = null;
+    _shapeDraft = null;
   }
 
   CadDraft? _draftView() {
@@ -607,6 +626,20 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
   static const _aimLift = Offset(0, 70); // 끌 때는 손가락 위쪽에 십자선
 
   void _toolDragStart(Offset p) {
+    if (_tool == _Tool.shape) {
+      // 도형 끝점도 도면의 끝점·중점에 붙인다 (선을 벽 모서리에 정확히 대기 좋게)
+      final (a, _) = _snapAt(p);
+      setState(() => _shapeDraft = CadItem(
+            id: CadItem.newId(),
+            kind: CadItemKind.shape,
+            points: [a, a],
+            color: _color,
+            size: shapeWidthsPx[_shapeSet.width] / _s,
+            shape: _shapeSet.kind,
+            fill: _shapeSet.fillWithAlpha,
+          ));
+      return;
+    }
     if (_tool == _Tool.pen) {
       _drawing = CadItem(id: CadItem.newId(), kind: CadItemKind.stroke, points: [_x.toWorld(p)], color: _color, size: 3 / _s);
       setState(() {});
@@ -620,6 +653,14 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
   }
 
   void _toolDragUpdate(Offset p) {
+    if (_tool == _Tool.shape) {
+      final d = _shapeDraft;
+      if (d == null) return;
+      final (b, _) = _snapAt(p);
+      d.points[1] = b;
+      setState(() => _rev++);
+      return;
+    }
     if (_tool == _Tool.pen) {
       final d = _drawing;
       if (d == null) return;
@@ -642,6 +683,16 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
   }
 
   void _toolDragEnd() {
+    if (_tool == _Tool.shape) {
+      final d = _shapeDraft;
+      setState(() => _shapeDraft = null);
+      if (d != null && (_x.toScreen(d.points[0]) - _x.toScreen(d.points[1])).distance > 4) {
+        _pushUndo();
+        _memo.add(d);
+        _changed();
+      }
+      return;
+    }
     if (_tool == _Tool.pen) {
       final d = _drawing;
       _drawing = null;
@@ -658,6 +709,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
   }
 
   void _cancelDrag() {
+    _shapeDraft = null;
     if (_tool == _Tool.pen) {
       final d = _drawing;
       _drawing = null;
@@ -731,6 +783,9 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
           if (box.inflate(6).contains(screen)) d = 0;
         case CadItemKind.pin:
           continue;
+        case CadItemKind.shape:
+          if (e.shape == null || pts.length < 2) continue;
+          d = shapeDistance(e.shape!, pts[0], pts[1], screen, filled: e.fill != null);
         default:
           final closed = e.kind == CadItemKind.area;
           for (var i = 0; i + 1 < pts.length || (closed && i < pts.length); i++) {
@@ -769,6 +824,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
     switch (_tool) {
       case _Tool.hand:
       case _Tool.pen:
+      case _Tool.shape:
         break;
       case _Tool.distance:
       case _Tool.area:
@@ -845,7 +901,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
       _tool = t;
       _resetDraft();
     });
-    if (t == _Tool.distance || t == _Tool.area) _ensureSnap();
+    if (t == _Tool.distance || t == _Tool.area || t == _Tool.shape) _ensureSnap();
   }
 
   Future<void> _saveCopy() async {
@@ -887,6 +943,8 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
         return '글자: 글자를 넣을 곳을 누르세요.';
       case _Tool.pen:
         return '펜: 한 손가락으로 그리고, 두 손가락으로 이동·확대해요.';
+      case _Tool.shape:
+        return '도형: 한 손가락으로 끌어서 그려요. 끝점은 도면의 끝점·중점에 붙어요.';
       case _Tool.eraser:
         return '지우개: 지울 메모·치수를 누르세요.';
     }
@@ -956,6 +1014,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
               tool(_Tool.pin, Icons.push_pin_outlined, '핀'),
               tool(_Tool.text, Icons.text_fields, '글자'),
               tool(_Tool.pen, Icons.edit_outlined, '펜'),
+              tool(_Tool.shape, Icons.category_outlined, '도형'),
               tool(_Tool.eraser, Icons.auto_fix_normal_outlined, '지우개'),
               const VerticalDivider(width: 12),
               IconButton(

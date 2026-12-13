@@ -1,8 +1,10 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'memo_shape.dart';
+
 /// 캐드 도면 위 메모 하나의 종류
-enum CadItemKind { stroke, text, pin, distance, area }
+enum CadItemKind { stroke, text, pin, distance, area, shape }
 
 /// 캐드 도면 위 메모 하나. 좌표는 모두 도면 좌표(모델 공간, 보통 mm)라서
 /// 확대·이동·기기와 상관없이 도면의 같은 자리에 붙는다.
@@ -15,6 +17,8 @@ class CadItem {
     this.text = '',
     this.size = 0,
     this.number = 0,
+    this.shape,
+    this.fill,
     DateTime? created,
   }) : created = created ?? DateTime.now();
 
@@ -34,6 +38,10 @@ class CadItem {
 
   /// 핀 번호
   final int number;
+
+  /// 도형 종류와 채우기 색 (도형일 때만). 도형의 두 점은 끌기 시작·끝
+  final ShapeKind? shape;
+  final Color? fill;
   final DateTime created;
 
   static final _rand = math.Random();
@@ -48,6 +56,8 @@ class CadItem {
         if (text.isNotEmpty) 't': text,
         if (size != 0) 's': _r(size),
         if (number != 0) 'n': number,
+        if (shape != null) 'sk': shape!.name,
+        if (fill != null) 'f': fill!.toARGB32(),
         'd': created.toIso8601String(),
       };
 
@@ -63,6 +73,8 @@ class CadItem {
       text: j['t'] as String? ?? '',
       size: (j['s'] as num?)?.toDouble() ?? 0,
       number: j['n'] as int? ?? 0,
+      shape: j['sk'] == null ? null : ShapeKind.values.byName(j['sk'] as String),
+      fill: j['f'] == null ? null : Color(j['f'] as int),
       created: DateTime.tryParse(j['d'] as String? ?? ''),
     );
   }
