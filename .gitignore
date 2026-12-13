@@ -56,3 +56,6 @@ key.properties
 /web/dwg/dwgview.js
 /web/dwg/dwgview.wasm
 /native/wasm/build/
+
+# Cloudflare 로컬 시험 (wrangler pages dev)
+.wrangler/
