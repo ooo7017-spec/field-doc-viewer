@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -216,6 +217,8 @@ class OpenHelper {
                           : ViewerScreen(document: d, notice: notice);
     // 넓은 화면(PC 브라우저): 오른쪽 보기 칸에 연다
     if (DocPane.active) {
+      // 새로고침해도 이 파일을 다시 열어 주려고 기억
+      AppState.instance.store.setUiString('pane.doc', jsonEncode(d.toJson()));
       DocPane.open(context, d.remotePath ?? d.localPath, page);
       return;
     }

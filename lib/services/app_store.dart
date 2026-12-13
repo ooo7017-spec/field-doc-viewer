@@ -98,6 +98,17 @@ class AppStore {
         .toList();
   }
 
+  /// 화면 상태 기억 (보던 폴더, 탭, 열어 둔 파일). 새로고침·설정 다녀와도 이어서 보이게
+  String? uiString(String key) => _prefs.getString('ui.$key');
+
+  Future<void> setUiString(String key, String? value) async {
+    if (value == null) {
+      await _prefs.remove('ui.$key');
+    } else {
+      await _prefs.setString('ui.$key', value);
+    }
+  }
+
   Future<void> addRecent(OpenedDocument d) async {
     final list = recent()..removeWhere((e) => e.localPath == d.localPath);
     list.insert(0, d);

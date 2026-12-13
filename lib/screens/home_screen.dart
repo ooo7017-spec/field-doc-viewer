@@ -1,3 +1,6 @@
+import 'dart:async';
+import 'dart:convert';
+
 import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -25,7 +28,17 @@ class HomeScreen extends StatefulWidget {
 
 class _HomeScreenState extends State<HomeScreen> {
   // 웹(아이폰)은 NAS를 아직 연결하지 않았으면 기기 파일부터 (NAS는 이 사이트의 중계를 거쳐 연결)
-  _Source _source = LocalFs.isWeb && AppState.instance.nas.value == null ? _Source.device : _Source.nas;
+  // 마지막에 보던 탭 (새로고침해도 그대로). 처음이면 웹은 NAS를 아직 연결하지 않았을 때 기기 파일부터
+  _Source _source = switch (AppState.instance.store.uiString('home.source')) {
+    'nas' => _Source.nas,
+    'device' => _Source.device,
+    _ => LocalFs.isWeb && AppState.instance.nas.value == null ? _Source.device : _Source.nas,
+  };
+
+  void _setSource(_Source s) {
+    setState(() => _source = s);
+    AppState.instance.store.setUiString('home.source', s.name);
+  }
 
   @override
   void initState() {
@@ -112,7 +125,7 @@ class _HomeScreenState extends State<HomeScreen> {
     if (DocPane.isWide(context)) {
       return _WideHome(
         source: _source,
-        onSource: (s) => setState(() => _source = s),
+        onSource: _setSource,
         onSettings: _openSettings,
         onBackup: _openBackup,
         body: _sourceBody(),
@@ -154,7 +167,7 @@ class _HomeScreenState extends State<HomeScreen> {
                   ButtonSegment(value: _Source.device, label: Text('내 기기'), icon: Icon(Icons.tablet_android_outlined)),
                 ],
                 selected: {_source},
-                onSelectionChanged: (s) => setState(() => _source = s.first),
+                onSelectionChanged: (s) => _setSource(s.first),
               ),
             ),
           ),
@@ -212,14 +225,49 @@ class _NasBrowserState extends State<_NasBrowser> {
   List<RemoteEntry>? _entries;
   String? _error;
   bool _loading = false;
+  final _scroll = ScrollController();
+  Timer? _saveScroll;
+
+  /// 폴더마다 내려 본 위치 (같은 창 안에서 폴더를 오갈 때)
+  static final Map<String, double> _offsets = {};
+
+  /// 새로고침·설정 다녀와도 보던 폴더와 위치를 이어서 보여주려고 NAS 주소별로 기억한다
+  String get _key => 'nas.view:${widget.nas.settings.url}';
 
   @override
   void initState() {
     super.initState();
-    _load('/');
+    _scroll.addListener(_onScroll);
+    var dir = '/';
+    try {
+      final saved = jsonDecode(AppState.instance.store.uiString(_key) ?? '{}') as Map<String, dynamic>;
+      dir = saved['dir'] as String? ?? '/';
+      final off = (saved['offset'] as num?)?.toDouble();
+      if (off != null) _offsets[dir] = off;
+    } catch (_) {}
+    _load(dir, fallbackToRoot: true);
   }
 
-  Future<void> _load(String dir) async {
+  @override
+  void dispose() {
+    _saveScroll?.cancel();
+    _remember();
+    _scroll.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    _offsets[_dir] = _scroll.offset;
+    _saveScroll?.cancel();
+    _saveScroll = Timer(const Duration(milliseconds: 400), _remember);
+  }
+
+  void _remember() {
+    AppState.instance.store.setUiString(_key, jsonEncode({'dir': _dir, 'offset': _offsets[_dir] ?? 0}));
+  }
+
+  Future<void> _load(String dir, {bool fallbackToRoot = false}) async {
+    if (_scroll.hasClients) _offsets[_dir] = _scroll.offset;
     setState(() {
       _loading = true;
       _error = null;
@@ -231,8 +279,21 @@ class _NasBrowserState extends State<_NasBrowser> {
         _dir = dir;
         _entries = list;
       });
+      _remember();
+      // 이 폴더에서 보던 위치로
+      final off = _offsets[dir] ?? 0;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!_scroll.hasClients) return;
+        _scroll.jumpTo(off.clamp(0, _scroll.position.maxScrollExtent));
+      });
     } catch (e) {
       if (!mounted) return;
+      // 기억해 둔 폴더가 없어졌으면 맨 위에서 다시
+      if (fallbackToRoot && dir != '/') {
+        _loading = false;
+        await _load('/');
+        return;
+      }
       setState(() => _error = e.toString());
     } finally {
       if (mounted) setState(() => _loading = false);
@@ -326,6 +387,7 @@ class _NasBrowserState extends State<_NasBrowser> {
     return RefreshIndicator(
       onRefresh: () => _load(_dir),
       child: ListView.separated(
+        controller: _scroll,
         padding: const EdgeInsets.fromLTRB(12, 4, 12, 24),
         itemCount: entries.length,
         separatorBuilder: (_, _) => SizedBox(height: DocPane.isWide(context) ? 2 : 6),
@@ -564,7 +626,46 @@ class _WideHome extends StatefulWidget {
 
 class _WideHomeState extends State<_WideHome> {
   static const _sideWidth = 360.0;
-  bool _collapsed = false;
+  bool _collapsed = AppState.instance.store.uiString('pane.collapsed') == '1';
+
+  /// 새로고침 뒤 한 번만 마지막에 보던 파일을 다시 연다
+  static bool _restored = false;
+
+  @override
+  void initState() {
+    super.initState();
+    DocPane.current.addListener(_onPaneChanged);
+    if (!_restored) {
+      _restored = true;
+      WidgetsBinding.instance.addPostFrameCallback((_) => _restoreDoc());
+    }
+  }
+
+  @override
+  void dispose() {
+    DocPane.current.removeListener(_onPaneChanged);
+    super.dispose();
+  }
+
+  /// 오른쪽 칸 파일을 닫으면 다음에 다시 열지 않게 잊는다
+  void _onPaneChanged() {
+    if (DocPane.current.value == null) AppState.instance.store.setUiString('pane.doc', null);
+  }
+
+  Future<void> _restoreDoc() async {
+    final raw = AppState.instance.store.uiString('pane.doc');
+    if (raw == null || !mounted) return;
+    try {
+      final d = OpenedDocument.fromJson(jsonDecode(raw) as Map<String, dynamic>);
+      if (!await LocalFs.exists(d.localPath) || !mounted) return;
+      await OpenHelper.openRecent(context, d);
+    } catch (_) {}
+  }
+
+  void _setCollapsed(bool v) {
+    setState(() => _collapsed = v);
+    AppState.instance.store.setUiString('pane.collapsed', v ? '1' : null);
+  }
 
   @override
   Widget build(BuildContext context) {
@@ -622,7 +723,7 @@ class _WideHomeState extends State<_WideHome> {
             IconButton(
               tooltip: '목록 접기',
               icon: const Icon(Icons.keyboard_double_arrow_left, size: 20),
-              onPressed: () => setState(() => _collapsed = true),
+              onPressed: () => _setCollapsed(true),
             ),
           ]),
         ),
@@ -661,12 +762,12 @@ class _WideHomeState extends State<_WideHome> {
         );
     void open(_Source s) {
       widget.onSource(s);
-      setState(() => _collapsed = false);
+      _setCollapsed(false);
     }
 
     return Column(children: [
       const SizedBox(height: 12),
-      btn(Icons.keyboard_double_arrow_right, '목록 펼치기', () => setState(() => _collapsed = false)),
+      btn(Icons.keyboard_double_arrow_right, '목록 펼치기', () => _setCollapsed(false)),
       const SizedBox(height: 8),
       btn(Icons.dns_outlined, '사무실 NAS', () => open(_Source.nas), on: widget.source == _Source.nas),
       btn(Icons.computer_outlined, '내 PC', () => open(_Source.device), on: widget.source == _Source.device),
