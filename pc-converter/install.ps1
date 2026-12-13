@@ -1,5 +1,5 @@
 ﻿# 현장 문서 PDF 변환기 설치 (사무실 PC, ZWCAD 설치된 윈도우)
-param([switch]$Uninstall, [switch]$Status, [switch]$Stop)
+param([switch]$Uninstall, [switch]$Status, [switch]$Stop, [switch]$Test)
 $ErrorActionPreference = 'Stop'
 $Src = Split-Path -Parent $MyInvocation.MyCommand.Path
 $Dst = Join-Path $env:LOCALAPPDATA 'FieldDocConverter'
@@ -27,6 +27,51 @@ if ($Status) {
     Say "`n전체 기록을 메모장으로 열어요. 마지막 변환 부분을 복사해서 보내 주세요."
     Start-Process -FilePath 'notepad.exe' -ArgumentList ('"' + $log + '"')
   } else { Say '아직 기록이 없어요.' }
+  return
+}
+if ($Test) {
+  # 설치는 건드리지 않고, 이 폴더(압축 푼 곳)의 변환기로 도면 여러 개를 시험 변환한다.
+  # 결과는 바탕화면 '변환시험' 폴더에 만들고 NAS의 PDF는 바꾸지 않는다.
+  Say '=== 도면 출력 시험 ===' 'Cyan'
+  Say '설치된 변환기는 그대로 두고, 고른 도면들을 바탕화면 [변환시험] 폴더에 PDF로 만들어요.'
+  Add-Type -AssemblyName System.Windows.Forms
+  $dlg = New-Object Windows.Forms.OpenFileDialog
+  $dlg.Filter = 'DWG 도면 (*.dwg)|*.dwg'
+  $dlg.Title = '시험할 도면 고르기 (Ctrl이나 Shift로 여러 개 고를 수 있어요)'
+  $dlg.Multiselect = $true
+  if ($dlg.ShowDialog() -ne 'OK') { Say '고른 도면이 없어서 끝낼게요.'; return }
+  $outDir = Join-Path ([Environment]::GetFolderPath('Desktop')) '변환시험'
+  New-Item -ItemType Directory -Path $outDir -Force | Out-Null
+  $conv = Join-Path $Src 'convert-one.ps1'
+  $files = @($dlg.FileNames)
+  $rows = @()
+  $n = 0
+  foreach ($f in $files) {
+    $n++
+    $name = [IO.Path]::GetFileNameWithoutExtension($f)
+    $out = Join-Path $outDir ($name + '.pdf')
+    $res = Join-Path $outDir ($name + '.result.json')
+    Remove-Item -LiteralPath $out, $res -Force -ErrorAction SilentlyContinue
+    Say ''
+    Say "[$n/$($files.Count)] $name" 'Cyan'
+    $t0 = Get-Date
+    & powershell.exe -NoProfile -ExecutionPolicy Bypass -File $conv -Dwg $f -OutPdf $out -ResultFile $res
+    $sec = [int]((Get-Date) - $t0).TotalSeconds
+    $pages = 0; $msg = ''; $ok = $false
+    try {
+      $r = Get-Content -LiteralPath $res -Raw -Encoding UTF8 | ConvertFrom-Json
+      $ok = ($r.status -eq 'ok'); $pages = [int]$r.pages; $msg = [string]$r.message
+    } catch { $msg = '결과를 읽지 못했어요' }
+    Remove-Item -LiteralPath $res -Force -ErrorAction SilentlyContinue
+    $rows += [pscustomobject]@{ 도면 = $name; 결과 = $(if ($ok) { '성공' } else { '실패' }); 페이지 = $pages; 걸린시간 = "${sec}초"; 메모 = $msg }
+  }
+  Say ''
+  Say '=== 시험 결과 ===' 'Cyan'
+  $rows | Format-Table -AutoSize -Wrap | Out-String -Width 200 | Write-Host
+  $sum = Join-Path $outDir ('시험결과_' + (Get-Date -Format 'MMdd_HHmm') + '.txt')
+  $rows | Format-Table -AutoSize -Wrap | Out-String -Width 200 | Set-Content -LiteralPath $sum -Encoding UTF8
+  Say "PDF와 결과표는 바탕화면 [변환시험] 폴더에 있어요. 자세한 기록: $(Join-Path $Src 'log.txt')"
+  Invoke-Item -LiteralPath $outDir
   return
 }
 if ($Stop) { Stop-Watcher; Say '변환기를 껐어요. PC를 다시 켜면 다시 켜져요.' 'Yellow'; return }
