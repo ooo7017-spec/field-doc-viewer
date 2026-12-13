@@ -67,6 +67,17 @@
 - 라이선스: GPL-3.0 (`LICENSE`), README에 부품 라이선스 표
 - 다음: 공개 전환 후 NAS 중계(Cloudflare Pages Functions, 사용자별 NAS 주소) — 내부 IP 차단, WebDAV 메서드만 통과, 비밀번호 저장 안 함
 
+## 웹에서 NAS 연결 (중계) — 2026-12-13
+
+- `functions/dav/[[path]].js` (Cloudflare Pages Functions): 앱이 같은 사이트의 `/dav/<경로>`로 보내면 `X-Fdv-Target`
+  머리글의 NAS 주소로 전달. NAS 주소는 사용자마다 설정 화면에서 넣음(코드에 고정 없음)
+  - 막는 것: 사설·내부 IP, localhost·.local, 아이디 없는 요청, 다른 사이트에서 온 요청, WebDAV 외 요청
+  - 비밀번호(Authorization)는 전달만, 저장·기록 안 함. `WWW-Authenticate`는 안 넘겨 브라우저 로그인 창이 안 뜨게
+- `wrangler.toml`의 `compatibility_date`가 2024-09-02 이후라야 5006 같은 포트로 접속됨 (`allow_custom_ports`)
+- 앱: `WebDavClient(relay: true)` (웹 + 설정의 "중계 없이 직접 연결" 꺼짐). 웹에서도 홈에 "사무실 NAS" 탭 보임
+- 로컬 시험: `wsgidav`(포트 5006) + `/etc/hosts`에 가짜 도메인 + `npx wrangler pages dev build/web` → 연결·목록·DWG 열기·
+  PDF 메모 사본 NAS 저장까지 확인
+
 ## 사용자 정보
 
 - 개발자가 아님. 한국어로 쉽게 설명. 키·비밀번호는 채팅에 붙이지 말고 GitHub 비밀값으로만.

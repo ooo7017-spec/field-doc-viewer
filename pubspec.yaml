@@ -50,6 +50,7 @@ dependencies:
   # 메모 사본 PDF 만들기 (Apache-2.0·MIT, GPL과 함께 쓸 수 있음)
   pdf: ^3.11.0
   archive: ^4.0.0
+  http_parser: ^4.1.0
 
 dev_dependencies:
   flutter_test:
