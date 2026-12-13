@@ -1,10 +1,10 @@
 import 'dart:convert';
-import 'dart:io';
 
 import 'package:cp949_codec/cp949_codec.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/file_item.dart';
+import '../services/local_fs.dart';
 
 /// TXT 문서 보기. UTF-8과 한글 윈도우 형식(CP949/EUC-KR)을 모두 읽는다.
 class TextViewerScreen extends StatefulWidget {
@@ -28,7 +28,7 @@ class _TextViewerScreenState extends State<TextViewerScreen> {
 
   Future<void> _load() async {
     try {
-      final bytes = await File(widget.document.localPath).readAsBytes();
+      final bytes = await LocalFs.readBytes(widget.document.localPath);
       final text = decodeText(bytes);
       if (mounted) setState(() => _text = text);
     } catch (e) {

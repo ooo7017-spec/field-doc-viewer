@@ -3,11 +3,13 @@ import 'package:pdfrx/pdfrx.dart';
 
 import 'screens/home_screen.dart';
 import 'services/app_state.dart';
+import 'services/local_fs.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
   try {
     await pdfrxFlutterInitialize();
+    await LocalFs.init();
     await AppState.init();
   } catch (e, st) {
     // 시작 준비에 실패해도 앱이 그냥 꺼지지 않고 이유를 보여준다

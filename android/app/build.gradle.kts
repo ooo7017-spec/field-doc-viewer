@@ -27,6 +27,17 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        externalNativeBuild {
+            cmake {
+                arguments += listOf("-DCMAKE_BUILD_TYPE=Release")
+            }
+        }
+        // 갤럭시탭·요즘 폰은 모두 arm64. 도면 읽기 부품을 한 번만 빌드해 빌드 시간·메모리를 줄인다
+        // (에뮬레이터 점검은 --android-project-arg=dwgAbis=x86_64)
+        ndk {
+            val abis = (project.findProperty("dwgAbis") as String?)?.split(",") ?: listOf("arm64-v8a")
+            abiFilters += abis
+        }
     }
 
     // 고정 서명 키: GitHub Actions가 비밀값(ANDROID_KEYSTORE_BASE64)으로 upload.jks를 만들어 둔다.
@@ -43,6 +54,13 @@ android {
                 keyAlias = "upload"
                 keyPassword = keystorePassword
             }
+        }
+    }
+
+    // 도면 읽기 부품 (native/: dwgview.c + LibreDWG 하위 모듈)
+    externalNativeBuild {
+        cmake {
+            path = file("../../native/CMakeLists.txt")
         }
     }
 

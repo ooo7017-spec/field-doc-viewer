@@ -12,6 +12,18 @@
   - PDF는 원본 내용(선·글자)을 그대로 유지한 채 메모를 덧그린 새 PDF
   - 파일 이름 기본값: `원본이름_메모_2026-12-10.pdf`, 같은 이름이 있으면 `(2)`를 붙임
 
+## 도면(DWG) 바로 보기 (시험판)
+
+- NAS나 내 기기의 DWG를 누르면 앱 안 캐드 뷰어로 바로 열림 (사무실 PC 변환 필요 없음)
+- 두 손가락으로 확대·이동, 두 번 눌러 확대, 오른쪽 위 버튼: 전체 보기 / 레이어 켜고 끄기 / 흰·검은 바탕
+- 외부참조(XREF)는 도면에 적힌 경로대로 NAS에서 찾아 함께 보여 줌 (자르기 XCLIP 포함). 못 찾으면 이름을 알려 줌
+- 아래 탭으로 모델 / 배치 넘겨 보기 (내용 없는 배치는 숨김)
+- 카톡·메일·파일 앱에서 DWG·PDF를 "다음 앱으로 열기" 또는 "공유"로 이 앱에 보내면 바로 열림, 최근 파일에도 남음
+- 메모·사본 저장은 지금처럼 PDF에서: 캐드 뷰어 오른쪽 위 PDF 버튼 (같은 이름 PDF 또는 사무실 PC 변환)
+
+구조: `native/dwgview.c`가 DWG를 앱용 단순 자료(DWV)로 바꾸고, 앱(`lib/cad/`)은 그 자료만 그린다.
+DWG 읽기는 `native/libredwg`(GNU LibreDWG, 하위 모듈)가 한다.
+
 ## 갤럭시탭에 설치하기
 
 1. GitHub 저장소의 **Actions** 탭 → 가장 최근 "안드로이드 앱 빌드" 실행 → 아래쪽 **Artifacts**의 `field-doc-viewer-apk` 내려받기
@@ -48,6 +60,10 @@ GitHub 저장소 → Settings → Secrets and variables → Actions → **New re
 - 테스트: `flutter test`
 
 ### 라이선스 참고
+
+- **GNU LibreDWG (GPLv3)**: 도면 읽기 부품에 들어 있다. GPL은 회사 안에서 직원끼리 쓰는 것은 "배포"로 보지 않으므로 사내 APK 배포는 문제없다.
+  플레이스토어 등 외부 공개 배포 때는 (1) 앱 전체 소스를 GPLv3로 공개하고 GPL과 맞지 않는 부품(Syncfusion PDF)을 바꾸거나,
+  (2) `native/dwgview.c`의 읽기 엔진을 상용 엔진(ODA Drawings SDK 등)으로 바꿔야 한다. 앱은 `dv_export`/`dv_free` 두 함수와 DWV 형식만 쓰므로 (2)는 이 폴더만 바꾸면 된다.
 
 - `syncfusion_flutter_pdf`는 Syncfusion 라이선스를 따릅니다. 연 매출 100만 달러 미만·개발자 5명 이하 등의 조건이면 무료 커뮤니티 라이선스를 받을 수 있습니다. 배포 전에 조건을 확인하세요.
 - 글자 메모용 글꼴 나눔고딕은 SIL Open Font License(`assets/fonts/NanumGothic-OFL.txt`)입니다.
