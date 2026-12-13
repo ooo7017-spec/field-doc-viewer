@@ -20,7 +20,11 @@ class MemoLayer extends StatefulWidget {
     required this.draft,
     required this.onMeasureDone,
     this.shape,
+    this.onMeasureTap,
   });
+
+  /// 치수 도구에서 이미 넣은 치수의 숫자를 눌렀을 때
+  final Future<void> Function(Measure m)? onMeasureTap;
 
   /// 도형 도구 설정
   final ShapeSettings? shape;
@@ -49,6 +53,8 @@ class _MemoLayerState extends State<MemoLayer> {
   Stroke? _active;
   ShapeNote? _shape;
   bool _addedThisDown = false;
+  Offset? _downAt;
+  bool _movedFar = false;
 
   Offset _norm(Offset local, Size size) => Offset(
         (local.dx / size.width).clamp(0.0, 1.0),
@@ -73,6 +79,8 @@ class _MemoLayerState extends State<MemoLayer> {
       return;
     }
     final pt = _norm(e.localPosition, size);
+    _downAt = e.localPosition;
+    _movedFar = false;
     switch (widget.tool) {
       case MemoTool.measure:
         d.points.add(pt);
@@ -109,6 +117,7 @@ class _MemoLayerState extends State<MemoLayer> {
   void _move(PointerMoveEvent e, Size size) {
     if (_pointers.length != 1) return;
     final pt = _norm(e.localPosition, size);
+    if (_downAt != null && (e.localPosition - _downAt!).distance > 12) _movedFar = true;
     if (widget.tool == MemoTool.measure) {
       final d = widget.draft;
       if (d.dragging && d.points.isNotEmpty) {
@@ -138,6 +147,16 @@ class _MemoLayerState extends State<MemoLayer> {
       if (!_addedThisDown) return;
       _addedThisDown = false;
       d.dragging = false;
+      // 처음 점을 찍으려던 게 아니라 넣은 치수의 숫자를 누른 것이면 그 치수를 고른다
+      if (!_movedFar && d.points.length == 1 && widget.onMeasureTap != null) {
+        final hit = widget.memo.measureLabelAt(widget.pageIndex, _norm(e.localPosition, size), size);
+        if (hit != null) {
+          d.points.clear();
+          d.changed();
+          await widget.onMeasureTap!(hit);
+          return;
+        }
+      }
       final pts = d.points;
       final need = d.mode.pointCount;
       var done = need != null && pts.length >= need;

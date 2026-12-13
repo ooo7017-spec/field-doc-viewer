@@ -362,6 +362,41 @@ class DocumentMemo {
     _history.add(_HistoryEntry.removed(pageIndex, pin, i));
   }
 
+  /// 치수 하나 지우기 (되돌리기 가능)
+  void removeMeasure(int pageIndex, Measure m) {
+    final p = _pages[pageIndex];
+    if (p == null) return;
+    final i = p.measures.indexOf(m);
+    if (i < 0) return;
+    p.measures.removeAt(i);
+    _history.add(_HistoryEntry.removed(pageIndex, m, i));
+  }
+
+  /// 화면 [size]의 페이지에서 [point](비율 좌표)를 눌렀을 때 그 숫자(값 표시)가 있는 치수.
+  /// 선이 아니라 숫자 상자로 고르는 건, 기존 치수 끝에서 새로 재기 시작하는 것과 헷갈리지 않게 하려고.
+  Measure? measureLabelAt(int pageIndex, Offset point, Size size) {
+    final p = _pages[pageIndex];
+    if (p == null) return null;
+    final fs = (size.width * 0.016).clamp(10.0, 120.0);
+    final tap = Offset(point.dx * size.width, point.dy * size.height);
+    Measure? best;
+    var bestD = double.infinity;
+    for (final m in p.measures) {
+      final a = MeasureMath.labelAnchor(m);
+      final c = Offset(a.dx * size.width, a.dy * size.height);
+      final dx = (tap.dx - c.dx).abs(), dy = (tap.dy - c.dy).abs();
+      // 숫자 상자 크기 정도 (손가락 여유 포함)
+      if (dx <= fs * 4 + 16 && dy <= fs + 16) {
+        final d = dx + dy;
+        if (d < bestD) {
+          bestD = d;
+          best = m;
+        }
+      }
+    }
+    return best;
+  }
+
   /// [point] 근처(비율 좌표 [radius] 이내)의 메모 하나를 지운다. 핀은 지우개로 지우지 않는다(실수 방지).
   bool eraseAt(int pageIndex, Offset point, {double radius = 0.02}) {
     final p = _pages[pageIndex];

@@ -19,6 +19,7 @@ import '../widgets/save_copy_sheet.dart';
 import '../widgets/scale_dialogs.dart';
 import '../widgets/shape_options.dart';
 import '../services/copy_exporter.dart';
+import '../widgets/measure_delete_dialog.dart';
 import '../widgets/share_button.dart';
 
 /// 문서 보기 + 메모 화면.
@@ -273,6 +274,14 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
   void _snack(String text) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
+
+  Future<void> _measureTap(int pageIndex, Measure m) async {
+    final label = MeasureMath.label(m, _aspect(pageIndex), _memo.pageIfAny(pageIndex)?.scale);
+    final del = await askDeleteMeasure(context, label: label, color: m.color);
+    if (!del || !mounted) return;
+    _memo.removeMeasure(pageIndex, m);
+    _changed();
+  }
 
   Future<void> _measureDone(MeasureMode mode, List<Offset> pts) async {
     final pageIndex = _page - 1;
@@ -580,6 +589,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
                     onPlace: _place,
                     draft: _draft,
                     onMeasureDone: _measureDone,
+                    onMeasureTap: (m) => _measureTap(pageIndex, m),
                     shape: _shape,
                   )
                 else
@@ -755,7 +765,9 @@ extension on _ViewerScreenState {
               Row(children: [
                 Expanded(
                   child: Text(
-                    d.mode.hint(d.points.length),
+                    d.points.isEmpty && d.mode != MeasureMode.calibrate
+                        ? '${d.mode.hint(0)} · 넣은 치수는 숫자를 누르면 지울 수 있어요'
+                        : d.mode.hint(d.points.length),
                     style: const TextStyle(fontSize: 13, color: Color(0xFF3D4A57)),
                   ),
                 ),
@@ -771,8 +783,18 @@ extension on _ViewerScreenState {
                       child: const Text('면적 완료'),
                     ),
                   ),
-                if (d.points.isNotEmpty)
+                if (d.points.isNotEmpty) ...[
+                  TextButton.icon(
+                    onPressed: () {
+                      d.points.removeLast();
+                      d.dragging = false;
+                      d.changed();
+                    },
+                    icon: const Icon(Icons.undo, size: 18),
+                    label: const Text('한 점 뒤로'),
+                  ),
                   TextButton(onPressed: d.clear, child: const Text('취소')),
+                ],
               ]),
             ],
           ),

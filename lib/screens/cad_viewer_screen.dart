@@ -23,6 +23,7 @@ import '../widgets/color_palette.dart';
 import '../widgets/pin_widgets.dart' show askMemoText;
 import '../widgets/save_copy_sheet.dart';
 import '../widgets/shape_options.dart';
+import '../widgets/measure_delete_dialog.dart';
 import '../widgets/share_button.dart';
 
 /// 메모·치수 도구
@@ -826,11 +827,20 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
     if (!_memoMode) return;
     switch (_tool) {
       case _Tool.hand:
+        final hit = _itemAt(p);
+        if (hit != null && (hit.kind == CadItemKind.distance || hit.kind == CadItemKind.area)) await _openMeasure(hit);
       case _Tool.pen:
       case _Tool.shape:
         break;
       case _Tool.distance:
       case _Tool.area:
+        if (_mPts.isEmpty) {
+          final hit = _measureLabelAt(p);
+          if (hit != null) {
+            await _openMeasure(hit);
+            return;
+          }
+        }
         final (w, _) = _snapAt(p);
         _addMeasurePoint(w);
       case _Tool.pin:
@@ -855,6 +865,47 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
         _memo.remove(hit);
         _changed();
     }
+  }
+
+  /// 치수 숫자(값 표시)가 있는 곳을 눌렀는지. 선 대신 숫자로 고르는 건
+  /// 기존 치수 끝에서 새로 재기 시작하는 것과 헷갈리지 않게 하려고.
+  CadItem? _measureLabelAt(Offset screen) {
+    CadItem? best;
+    var bestD = 36.0;
+    for (final e in _memo.items) {
+      if (e.kind != CadItemKind.distance && e.kind != CadItemKind.area) continue;
+      if (e.points.length < 2) continue;
+      final pts = e.points.map(_x.toScreen).toList();
+      Offset anchor;
+      if (e.kind == CadItemKind.distance) {
+        anchor = (pts[0] + pts[1]) / 2;
+        // 거리 숫자는 선 바로 위에 있다
+        final dir = pts[1] - pts[0];
+        if (dir.distance > 0) {
+          var n = Offset(dir.dy, -dir.dx) / dir.distance;
+          if (n.dy > 0) n = -n;
+          anchor += n * 10;
+        }
+      } else {
+        anchor = pts.reduce((a, b) => a + b) / pts.length.toDouble();
+      }
+      final d = (anchor - screen).distance;
+      if (d < bestD) {
+        bestD = d;
+        best = e;
+      }
+    }
+    return best;
+  }
+
+  Future<void> _openMeasure(CadItem m) async {
+    final del = await askDeleteMeasure(context,
+        label: CadMeasure.label(m), color: m.color, title: m.kind == CadItemKind.area ? '면적' : '거리');
+    if (!del || !mounted) return;
+    _pushUndo();
+    _memo.remove(m);
+    _resetDraft();
+    _changed();
   }
 
   Future<void> _openPin(CadItem pin) async {
@@ -956,13 +1007,15 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
     if (_snapBuilding) return '도면의 점을 준비하는 중…';
     switch (_tool) {
       case _Tool.hand:
-        return '손: 도면 이동·확대. 핀을 누르면 메모가 열려요.';
+        return '손: 도면 이동·확대. 핀을 누르면 메모가, 치수를 누르면 지우기가 열려요.';
       case _Tool.distance:
         return _mPts.isEmpty
-            ? '거리: 첫 점을 누르세요. 끌면 손가락 위 십자선으로 맞춰요. 초록 □끝점 △중점 ○중심에 붙어요.'
+            ? '거리: 첫 점을 누르세요. 끌면 손가락 위 십자선으로 맞춰요. 넣은 치수는 숫자를 누르면 지울 수 있어요.'
             : '거리: 두 번째 점을 누르세요.';
       case _Tool.area:
-        return _mPts.length < 3 ? '면적: 꼭짓점을 차례로 누르세요 (${_mPts.length}개).' : '면적: 더 누르거나 첫 점을 누르면/완료를 누르면 끝나요.';
+        return _mPts.isEmpty
+            ? '면적: 꼭짓점을 차례로 누르세요. 넣은 치수는 숫자를 누르면 지울 수 있어요.'
+            : _mPts.length < 3 ? '면적: 꼭짓점을 차례로 누르세요 (${_mPts.length}개).' : '면적: 더 누르거나 첫 점을 누르면/완료를 누르면 끝나요.';
       case _Tool.pin:
         return '핀: 메모를 붙일 곳을 누르세요.';
       case _Tool.text:
@@ -984,10 +1037,25 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         child: Row(children: [
           Expanded(child: Text(_hint, style: const TextStyle(fontSize: 13, color: Color(0xFF16202B)))),
-          if (_tool == _Tool.area && _mPts.isNotEmpty) ...[
+          if ((_tool == _Tool.distance || _tool == _Tool.area) && _mPts.isNotEmpty) ...[
+            TextButton.icon(
+              onPressed: () => setState(() {
+                _mPts.removeLast();
+                _aim = null;
+              }),
+              icon: const Icon(Icons.undo, size: 18),
+              label: const Text('한 점 뒤로'),
+            ),
             TextButton(onPressed: () => setState(_resetDraft), child: const Text('취소')),
-            FilledButton(onPressed: _mPts.length >= 3 ? _finishArea : null, child: const Text('완료')),
           ],
+          if (_tool == _Tool.area && _mPts.isNotEmpty)
+            FilledButton(onPressed: _mPts.length >= 3 ? _finishArea : null, child: const Text('완료')),
+          if ((_tool == _Tool.distance || _tool == _Tool.area) && _mPts.isEmpty)
+            TextButton.icon(
+              onPressed: _undo.isEmpty ? null : _undoLast,
+              icon: const Icon(Icons.undo, size: 18),
+              label: const Text('되돌리기'),
+            ),
           const SizedBox(width: 6),
           Tooltip(
             message: nas ? 'NAS에 같이 저장돼서 다른 기기에서도 보여요' : '이 기기에만 저장돼요',
