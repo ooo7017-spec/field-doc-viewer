@@ -12,6 +12,7 @@ import '../models/memo_shape.dart';
 import '../widgets/memo_painter.dart';
 import 'image_decode.dart';
 import 'local_fs.dart';
+import 'pdf_passwords.dart';
 import 'pdf_edit/pdf_core.dart';
 import 'pdf_edit/pdf_file.dart';
 import 'pdf_edit/pdf_update.dart';
@@ -33,14 +34,15 @@ class CopyExporter {
     try {
       file = PdfFile.parse(bytes);
     } on PdfEncryptedException {
-      // 열기 암호 없이 권한만 잠긴 PDF: 잠금을 푼 사본에 메모를 합친다
-      file = PdfFile.parse(await _removeSecurity(bytes));
+      // 암호 걸린 PDF: 잠금을 푼 사본에 메모를 합친다.
+      // 열기 암호가 있으면 뷰어에서 맞혀 둔 암호를 쓴다 (권한만 잠긴 PDF는 암호 없이 됨)
+      file = PdfFile.parse(await _removeSecurity(bytes, PdfPasswords.of(sourcePath)));
     }
     return mergeMemo(file, memo, _fontBytes!);
   }
 
-  static Future<Uint8List> _removeSecurity(Uint8List bytes) async {
-    final doc = await rx.PdfDocument.openData(bytes);
+  static Future<Uint8List> _removeSecurity(Uint8List bytes, String? password) async {
+    final doc = await rx.PdfDocument.openData(bytes, passwordProvider: rx.createSimplePasswordProvider(password));
     try {
       return await doc.encodePdf(removeSecurity: true);
     } finally {
