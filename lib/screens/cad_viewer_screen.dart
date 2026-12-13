@@ -93,6 +93,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
 
   CadSnap? _snap;
   bool _snapBuilding = false;
+  int _snapGen = 0;
   final List<Offset> _mPts = [];
   Offset? _aim;
   int? _aimKind;
@@ -248,6 +249,8 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
                 selectedIcon: const Icon(Icons.edit_off_outlined),
                 onPressed: () => setState(() {
                   _memoMode = !_memoMode;
+                  // 메모·치수를 켜면 미리 도면의 점을 준비해 둔다 (뒤에서)
+                  if (_memoMode) WidgetsBinding.instance.addPostFrameCallback((_) => _ensureSnap());
                   _tool = _Tool.hand;
                   _resetDraft();
                 }),
@@ -467,7 +470,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
               trailing: TextButton(
                 onPressed: () {
                   setSheet(() => _hidden.clear());
-                  _snap = null;
+                  _resetSnap();
                   setState(_rebuild);
                 },
                 child: const Text('모두 켜기'),
@@ -485,7 +488,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
                     title: Text(k, overflow: TextOverflow.ellipsis),
                     onChanged: (v) {
                       setSheet(() => v == true ? _hidden.remove(k) : _hidden.add(k));
-                      _snap = null;
+                      _resetSnap();
                       setState(_rebuild);
                     },
                   );
@@ -605,18 +608,35 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
     );
   }
 
+  /// 도면의 점(끝점·중점·중심) 찾기 준비. 큰 도면은 몇 초 걸려서 화면이 멈추지 않게
+  /// 조금씩 나눠 만들고, 그동안에도 치수는 그냥(붙이지 않고) 잴 수 있다.
   Future<void> _ensureSnap() async {
-    if (_snap != null || _snapBuilding || _doc == null) return;
+    final doc = _doc;
+    if (_snap != null || _snapBuilding || doc == null) return;
+    final gen = ++_snapGen;
     setState(() => _snapBuilding = true);
-    await Future<void>.delayed(const Duration(milliseconds: 30));
+    CadSnap? built;
     try {
       final sw = Stopwatch()..start();
-      _snap = CadSnap.build(_doc!, hiddenLayers: {..._hidden});
-      debugPrint('스냅 점 ${_snap!.pointCount}개 ${sw.elapsedMilliseconds}ms');
+      built = await CadSnap.buildInSlices(doc, hiddenLayers: {..._hidden}, cancelled: () => !mounted || gen != _snapGen);
+      debugPrint('스냅 점 ${built?.pointCount}개 ${sw.elapsedMilliseconds}ms');
     } catch (e) {
       debugPrint('스냅 준비 실패: $e');
     }
-    if (mounted) setState(() => _snapBuilding = false);
+    if (!mounted) return;
+    setState(() {
+      _snapBuilding = false;
+      // 만드는 사이에 레이어를 바꿨으면 버리고 다시 만든다
+      if (gen == _snapGen) _snap = built;
+    });
+    if (gen != _snapGen && _memoMode) _ensureSnap();
+  }
+
+  /// 레이어를 바꾸면 점 목록을 다시 만든다
+  void _resetSnap() {
+    _snap = null;
+    _snapGen++;
+    if (_memoMode) WidgetsBinding.instance.addPostFrameCallback((_) => _ensureSnap());
   }
 
   /// 화면 점 → 도면 점. 근처에 선 끝점·중점·중심이 있으면 그 점에 붙인다.
@@ -1026,7 +1046,9 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
   }
 
   String get _hint {
-    if (_snapBuilding) return '도면의 점을 준비하는 중…';
+    if (_snapBuilding && (_tool == _Tool.distance || _tool == _Tool.area || _tool == _Tool.shape)) {
+      return '도면의 끝점·중점을 준비하는 중이에요 (그동안은 누른 곳 그대로 재요).';
+    }
     switch (_tool) {
       case _Tool.hand:
         return '손: 도면 이동·확대. 핀을 누르면 메모가, 치수를 누르면 이름 붙이기·지우기가 열려요.';

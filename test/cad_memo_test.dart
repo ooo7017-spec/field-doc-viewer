@@ -39,6 +39,25 @@ void main() {
     expect(s.nearest(const Offset(500, 500), 10), isNull);
   });
 
+  test('나눠서 만든 점 목록도 같다 (큰 블록 배열 포함), 취소하면 null', () async {
+    // 블록을 200x200 배열로 넣어 점이 많게
+    final col = DwvBlock('기둥', 0, '', 0, 0, [DwvPolyline(0, 1, true, Float64List.fromList([0, 0, 100, 0, 100, 100, 0, 100]))]);
+    final model = DwvBlock('*Model_Space', 2, '', 0, 0, [
+      DwvPolyline(0, 1, false, Float64List.fromList([0, 0, 3600, 0])),
+      DwvInsert(0, 1, 0, 0, 0, 1, 1, 0, 200, 200, 500, 500, null),
+    ]);
+    final d = CadDoc(DwvDrawing([DwvLayer('0', 2, 0)], [col, model], []), path: 'b.dwg');
+    final a = CadSnap.build(d);
+    final b = (await CadSnap.buildInSlices(d, sliceMs: 1))!;
+    expect(b.pointCount, a.pointCount);
+    expect(a.pointCount, 2 + 1 + 200 * 200 * 8);
+    for (final q in const [Offset(3590, 5), Offset(50510, 70040), Offset(99600, 99640), Offset(250, 260)]) {
+      expect(b.nearest(q, 60)?.point, a.nearest(q, 60)?.point);
+    }
+    expect(b.nearest(const Offset(50490, 70010), 60)!.point, const Offset(50500, 70000));
+    expect(await CadSnap.buildInSlices(d, sliceMs: 0, cancelled: () => true), isNull);
+  });
+
   test('치수 글자는 도면 단위(mm) 그대로', () {
     final d = CadItem(id: 'a', kind: CadItemKind.distance, points: const [Offset(0, 0), Offset(3600, 0)], color: const Color(0xFFFF0000));
     expect(CadMeasure.label(d), '3,600 mm');
