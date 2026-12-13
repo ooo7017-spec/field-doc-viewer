@@ -124,7 +124,7 @@ class _SheetViewState extends State<_SheetView> {
             constrained: false,
             minScale: 0.2,
             maxScale: 6,
-            boundaryMargin: const EdgeInsets.all(200),
+            boundaryMargin: EdgeInsets.zero,
             child: SizedBox(
               width: math.max(l.width, 1),
               height: math.max(l.height, 1),

@@ -97,7 +97,8 @@ class XlsxBook {
       final ri = (int.tryParse(r.getAttribute('r') ?? '') ?? (nextRow + 1)) - 1;
       nextRow = ri + 1;
       final ht = double.tryParse(r.getAttribute('ht') ?? '');
-      if (ht != null && _truthy(r.getAttribute('customHeight'))) rowHeights[ri] = ht;
+      if (ht != null) rowHeights[ri] = ht;
+      var autoHt = 0.0; // 높이가 안 적혀 있으면 글자 크기·줄 수로 어림
       if (_truthy(r.getAttribute('hidden'))) hiddenRows.add(ri);
       var nextCol = 0;
       for (final c in r.findElements('c')) {
@@ -132,9 +133,14 @@ class XlsxBook {
         }
         if (text.isEmpty && style.isPlain) continue;
         (cells[ri] ??= {})[ci] = XlsxCell(text, style, numeric);
+        if (ht == null && text.isNotEmpty) {
+          final lines = style.wrap ? '\n'.allMatches(text).length + 1 : 1;
+          autoHt = autoHt < style.fontSize * 1.3 * lines ? style.fontSize * 1.3 * lines : autoHt;
+        }
         if (ri > maxRow) maxRow = ri;
         if (ci > maxCol) maxCol = ci;
       }
+      if (autoHt > defH) rowHeights[ri] = autoHt;
     }
 
     final merges = <XlsxMerge>[];
@@ -210,7 +216,7 @@ class XlsxBook {
       f = format.split(';')[1];
       n = -n;
       final neg = _format(n, f, date1904);
-      return f.contains('(') ? neg : '-$neg';
+      return f.contains('(') ? '($neg)' : (f.contains('-') ? neg : '-$neg');
     }
     return _format(n, f, date1904);
   }

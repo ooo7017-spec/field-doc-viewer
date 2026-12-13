@@ -209,8 +209,10 @@ class OpenHelper {
   static Future<void> _explainUnsupported(BuildContext context, RemoteEntry e) {
     final label = kindLabel(e.kind);
     final msg = switch (e.kind) {
-      DocKind.hwp || DocKind.excel || DocKind.ppt =>
-        '$label 파일 직접 보기는 2단계에서 추가될 예정이에요.\n\n지금은 같은 폴더에 같은 이름의 PDF가 있으면 그걸 열어드려요.',
+      DocKind.excel =>
+        '옛날 엑셀 형식(.xls)은 아직 바로 볼 수 없어요. 엑셀에서 .xlsx로 저장하면 열려요.\n\n같은 폴더에 같은 이름의 PDF가 있으면 그걸 열어드려요.',
+      DocKind.hwp || DocKind.ppt =>
+        '$label 파일 직접 보기는 준비 중이에요.\n\n지금은 같은 폴더에 같은 이름의 PDF가 있으면 그걸 열어드려요.',
       _ => '이 형식은 아직 열 수 없어요.',
     };
     return showDialog(
