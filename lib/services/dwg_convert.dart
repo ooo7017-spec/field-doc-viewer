@@ -52,30 +52,54 @@ class DwgConverter {
     return '/${segs.first}/$queueName';
   }
 
+  /// 설정에 적힌 요청 폴더 (설정이 비었으면 공유 폴더 맨 위)
   String queueDir(String dwgPath) => queueDirFor(dwgPath, folder: nas.settings.convertFolder);
 
   static String requestId(String dwgPath) => sha1.convert(utf8.encode(dwgPath)).toString().substring(0, 16);
 
-  String requestPath(String dwgPath) => '${queueDir(dwgPath)}/${requestId(dwgPath)}.request.json';
-  String resultPath(String dwgPath) => '${queueDir(dwgPath)}/${requestId(dwgPath)}.result.json';
+  String? _resolved;
 
-  /// 변환기가 마지막으로 살아 있다고 알린 시각 (한 번도 안 왔으면 null)
-  Future<DateTime?> lastHeartbeat(String dwgPath) async {
+  /// 실제로 쓸 요청 폴더.
+  /// 설정한 폴더에 변환기의 살아 있음 표시가 없거나 오래됐는데, 공유 폴더 맨 위(변환기가 늘 함께 보는 곳)에는
+  /// 더 최근 표시가 있으면 그쪽을 쓴다. 설정 칸과 변환기 설치 때 고른 폴더가 달라도 변환되게.
+  Future<String> activeQueueDir(String dwgPath) async {
+    final cached = _resolved;
+    if (cached != null) return cached;
+    final configured = queueDir(dwgPath);
+    final fallback = queueDirFor(dwgPath);
+    var dir = configured;
+    if (configured != fallback) {
+      final a = await _beatIn(configured);
+      if (a == null || DateTime.now().difference(a).inMinutes >= 3) {
+        final b = await _beatIn(fallback);
+        if (b != null && (a == null || b.isAfter(a))) dir = fallback;
+      }
+    }
+    return _resolved = dir;
+  }
+
+  Future<String> requestPath(String dwgPath) async => '${await activeQueueDir(dwgPath)}/${requestId(dwgPath)}.request.json';
+  Future<String> resultPath(String dwgPath) async => '${await activeQueueDir(dwgPath)}/${requestId(dwgPath)}.result.json';
+
+  Future<DateTime?> _beatIn(String dir) async {
     try {
-      final t = await nas.readText('${queueDir(dwgPath)}/_heartbeat.json');
+      final t = await nas.readText('$dir/_heartbeat.json');
       if (t == null) return null;
-      final j = jsonDecode(t.replaceFirst('﻿', '')) as Map<String, dynamic>;
+      final j = jsonDecode(t.replaceFirst('\uFEFF', '')) as Map<String, dynamic>;
       return DateTime.tryParse(j['time'] as String? ?? '');
     } catch (_) {
       return null;
     }
   }
 
+  /// 변환기가 마지막으로 살아 있다고 알린 시각 (한 번도 안 왔으면 null)
+  Future<DateTime?> lastHeartbeat(String dwgPath) async => _beatIn(await activeQueueDir(dwgPath));
+
   /// 변환 요청 남기기. [force]면 PDF가 있어도 다시 만든다.
   Future<void> request(String dwgPath, {bool force = false}) async {
-    await nas.delete(resultPath(dwgPath));
+    await nas.delete(await resultPath(dwgPath));
     await nas.writeText(
-      requestPath(dwgPath),
+      await requestPath(dwgPath),
       jsonEncode({
         'path': dwgPath,
         'force': force,
@@ -84,17 +108,17 @@ class DwgConverter {
     );
   }
 
-  Future<ConvertResult?> checkResult(String dwgPath) async => ConvertResult.parse(await nas.readText(resultPath(dwgPath)));
+  Future<ConvertResult?> checkResult(String dwgPath) async => ConvertResult.parse(await nas.readText(await resultPath(dwgPath)));
 
   Future<void> cancel(String dwgPath) async {
     try {
-      await nas.delete(requestPath(dwgPath));
+      await nas.delete(await requestPath(dwgPath));
     } catch (_) {}
   }
 
   Future<void> clearResult(String dwgPath) async {
     try {
-      await nas.delete(resultPath(dwgPath));
+      await nas.delete(await resultPath(dwgPath));
     } catch (_) {}
   }
 }
