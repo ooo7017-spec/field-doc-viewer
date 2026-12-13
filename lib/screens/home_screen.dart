@@ -608,13 +608,7 @@ class _WideHomeState extends State<_WideHome> {
         Padding(
           padding: const EdgeInsets.fromLTRB(16, 14, 8, 10),
           child: Row(children: [
-            Container(
-              width: 32,
-              height: 32,
-              alignment: Alignment.center,
-              decoration: BoxDecoration(color: const Color(0xFF1F5FD1), borderRadius: BorderRadius.circular(8)),
-              child: const Icon(Icons.description_outlined, color: Colors.white, size: 19),
-            ),
+            Image.asset('assets/brand/ecoviewer_logo.png', width: 32, height: 32, filterQuality: FilterQuality.medium),
             const SizedBox(width: 10),
             const Expanded(
               child: Text('EcoViewer', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF16202B))),
