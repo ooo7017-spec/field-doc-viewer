@@ -67,8 +67,12 @@ try {
   Log "변환 시작: $Dwg"
 
   # ── ZWCAD 연결 ──
-  $ids = Get-ZwProgIds
-  foreach ($id in $ids) { try { $zw = [Runtime.InteropServices.Marshal]::GetActiveObject($id); break } catch {} }
+  # 이미 켜진 ZWCAD는 바로 찾고, 없을 때만 설치된 버전 목록(레지스트리 전체 검색, 몇 초 걸림)을 본다
+  try { $zw = [Runtime.InteropServices.Marshal]::GetActiveObject('ZWCAD.Application') } catch {}
+  if (-not $zw) {
+    $ids = Get-ZwProgIds
+    foreach ($id in $ids) { try { $zw = [Runtime.InteropServices.Marshal]::GetActiveObject($id); break } catch {} }
+  }
   if (-not $zw) {
     foreach ($id in $ids) { try { $zw = New-Object -ComObject $id; $created = $true; break } catch { $lastErr = $_ } }
   }
@@ -133,8 +137,8 @@ try {
     }
     Log "  ($why) ZWCAD가 ${sec}초 동안 바빠요. 그대로 진행"
   }
-  Start-Sleep -Seconds 3
-  try { Log '  진행 중인 명령 취소'; Invoke-Com { $doc.SendCommand([string][char]3 + [char]3) } 30 | Out-Null; Start-Sleep -Seconds 1 } catch { Log "  명령 취소 실패(무시): $_" }
+  Start-Sleep -Seconds 1
+  try { Log '  진행 중인 명령 취소'; Invoke-Com { $doc.SendCommand([string][char]3 + [char]3) } 30 | Out-Null; Start-Sleep -Milliseconds 300 } catch { Log "  명령 취소 실패(무시): $_" }
   Wait-ZwIdle '도면 연 뒤' 20
   Invoke-Com { $doc.SetVariable('BACKGROUNDPLOT', 0) } | Out-Null
 
@@ -146,20 +150,15 @@ try {
   }
   $missing = @()
   Log '  외부참조 확인 중'
-  $blocks = @(Invoke-Com { $doc.Blocks })
-  Log "  블록 $($blocks.Count)개"
-  $bi = 0
-  foreach ($b in $blocks) {
-    $bi++
-    $bn = ''; try { $bn = [string]$b.Name } catch {}
-    if ($bi % 25 -eq 1) { Log "  블록 확인 $bi/$($blocks.Count) ($bn)" }
-    if ($bn.StartsWith('*')) { continue }   # 모델·배치·이름 없는 블록은 외부참조가 아님
+  # 블록 하나를 보고 외부참조면 경로를 확인·다시 연결 (현재 범위에서 실행: . $checkXref)
+  $checkXref = {
+    param($b, $bn)
     $isX = $false; try { $isX = [bool]$b.IsXRef } catch {}
-    if (-not $isX) { continue }
+    if (-not $isX) { return }
     $xp = ''; try { $xp = [string]$b.Path } catch {}
     Log "  외부참조: $xp"
     $found = Find-XrefFile $xp $dwgDir $stopAt
-    if (-not $found) { $missing += (Split-Path -Leaf $xp); Log "  외부참조 못 찾음: $xp"; continue }
+    if (-not $found) { $missing += (Split-Path -Leaf $xp); Log "  외부참조 못 찾음: $xp"; return }
     $asWritten = $xp
     if (-not [IO.Path]::IsPathRooted($xp)) { $asWritten = Join-Path $dwgDir $xp }
     $sameFile = $false
@@ -182,6 +181,54 @@ try {
       }
       if (-not $ok) { $missing += (Split-Path -Leaf $xp) }
     }
+  }
+  # 빠른 길: ZWCAD 안에서 리습으로 외부참조 이름만 뽑는다 (블록 수백 개를 하나씩 묻지 않음)
+  $fastDone = $false
+  $blocks = $null
+  try {
+    $xf = Join-Path $env:PUBLIC ('fdv_xref_' + [guid]::NewGuid().ToString('N') + '.txt')
+    $lisp = '(progn (setq fdvf (open "' + ($xf -replace '\\', '/') + '" "w") fdvb (tblnext "BLOCK" T))' +
+      '(while fdvb (if (= 4 (logand 4 (cdr (assoc 70 fdvb)))) (write-line (cdr (assoc 2 fdvb)) fdvf)) (setq fdvb (tblnext "BLOCK")))' +
+      '(write-line "<<FDV-END>>" fdvf) (close fdvf) (setq fdvf nil fdvb nil) (princ))' + "`n"
+    Invoke-Com { $doc.SendCommand($lisp) } 30 | Out-Null
+    $until = (Get-Date).AddSeconds(15); $bytes = $null
+    while ((Get-Date) -lt $until) {
+      if (Test-Path -LiteralPath $xf) {
+        try { $bytes = [IO.File]::ReadAllBytes($xf) } catch { $bytes = $null }
+        if ($bytes -and [Text.Encoding]::ASCII.GetString($bytes).Contains('<<FDV-END>>')) { break }
+      }
+      Start-Sleep -Milliseconds 200
+    }
+    Remove-Item -LiteralPath $xf -Force -ErrorAction SilentlyContinue
+    if (-not $bytes -or -not [Text.Encoding]::ASCII.GetString($bytes).Contains('<<FDV-END>>')) { throw '리습 결과 파일이 안 생김' }
+    $encs = @([Text.Encoding]::Default, [Text.Encoding]::UTF8)
+    $xblocks = @()
+    $lines = @(($encs[0].GetString($bytes)) -split "`r?`n" | Where-Object { $_ -and $_ -ne '<<FDV-END>>' })
+    $lines8 = @(($encs[1].GetString($bytes)) -split "`r?`n" | Where-Object { $_ -and $_ -ne '<<FDV-END>>' })
+    for ($k = 0; $k -lt $lines.Count; $k++) {
+      $blk = $null; $nm = $null
+      foreach ($cand in @($lines[$k], $lines8[$k])) {
+        if (-not $cand) { continue }
+        try { $blk = Invoke-Com { $doc.Blocks.Item($cand) } 30; $nm = $cand; break } catch {}
+      }
+      if (-not $blk) { throw "외부참조 이름을 못 찾음: $($lines[$k])" }
+      $xblocks += ,@($blk, $nm)
+    }
+    Log "  외부참조 $($xblocks.Count)개 (빠른 확인)"
+    foreach ($xb in $xblocks) { . $checkXref $xb[0] $xb[1] }
+    $fastDone = $true
+  } catch { Log "  빠른 외부참조 확인 실패, 하나씩 확인: $($_.Exception.Message)"; $missing = @() }
+  if (-not $fastDone) {
+  $blocks = @(Invoke-Com { $doc.Blocks })
+  Log "  블록 $($blocks.Count)개"
+  $bi = 0
+  foreach ($b in $blocks) {
+    $bi++
+    $bn = ''; try { $bn = [string]$b.Name } catch {}
+    if ($bi % 25 -eq 1) { Log "  블록 확인 $bi/$($blocks.Count) ($bn)" }
+    if ($bn.StartsWith('*')) { continue }   # 모델·배치·이름 없는 블록은 외부참조가 아님
+    . $checkXref $b $bn
+  }
   }
   $result.missingXrefs = @($missing | Select-Object -Unique)
   Log '  외부참조 확인 끝'
@@ -267,6 +314,7 @@ try {
     try { if ($c -and $c.hatchInBlocks) { $inBlocks = $true } } catch {}
     $seen = 0
     if ($inBlocks) {
+      if (-not $blocks) { $blocks = @(Invoke-Com { $doc.Blocks }) }
       foreach ($b in $blocks) {
         if ($seen -gt 30000) { Log '  블록 안 개체가 너무 많아 일부만 바꿨어요'; break }
         try {
@@ -502,6 +550,7 @@ try {
         $e.GetBoundingBox([ref]$mn, [ref]$mx)
         $cands.Add([pscustomobject]@{ Kind = 'block'; Name = $bn; MinX = [double]$mn[0]; MinY = [double]$mn[1]; MaxX = [double]$mx[0]; MaxY = [double]$mx[1] })
       }
+      if (-not $blocks) { $t0b = Get-Date; $blocks = @(Invoke-Com { $doc.Blocks }); Log ("  블록 목록 $($blocks.Count)개 ({0:N1}초)" -f ((Get-Date) - $t0b).TotalSeconds) }
       $names = New-Object 'System.Collections.Generic.List[string]'
       foreach ($b in $blocks) {
         try {
@@ -766,9 +815,17 @@ try {
 } finally {
   try { New-Item -ItemType File -Path (Join-Path $tmp 'stop.flag') -Force | Out-Null } catch {}
   if ($doc) { try { Invoke-Com { $doc.Close($false) } 30 | Out-Null } catch {} }
-  if ($zw -and $created) { try { Invoke-Com { $zw.Quit() } 30 | Out-Null } catch {} }
+  if ($zw -and $created) {
+    # 다음 변환이 빠르도록 새로 켠 ZWCAD는 끄지 않고 최소화해서 둔다 (config.json의 keepZwcad=false면 끔)
+    $keepZw = $true
+    try { $cfgFile = Join-Path $Here 'config.json'; if (Test-Path $cfgFile) { $c = Get-Content $cfgFile -Raw -Encoding UTF8 | ConvertFrom-Json; if ($c.keepZwcad -eq $false) { $keepZw = $false } } } catch {}
+    if ($keepZw) {
+      try { Invoke-Com { $zw.Visible = $true } 30 | Out-Null; Invoke-Com { $zw.WindowState = 2 } 30 | Out-Null } catch {}
+      Log '  ZWCAD는 다음 변환을 위해 켜 둠 (최소화)'
+    } else { try { Invoke-Com { $zw.Quit() } 30 | Out-Null } catch {} }
+  }
   if ($zw) { try { [void][Runtime.InteropServices.Marshal]::ReleaseComObject($zw) } catch {} }
-  Start-Sleep -Seconds 2
+  Start-Sleep -Milliseconds 500
   if ($watcherProc -and -not $watcherProc.HasExited) { try { $watcherProc.Kill() } catch {} }
   Remove-Item -LiteralPath $tmp -Recurse -Force -ErrorAction SilentlyContinue
   $result.finished = (Get-Date -Format 'yyyy-MM-ddTHH:mm:ssK')
