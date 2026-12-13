@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:path/path.dart' as p;
 import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
 
@@ -17,6 +18,8 @@ import '../widgets/pin_widgets.dart';
 import '../widgets/save_copy_sheet.dart';
 import '../widgets/scale_dialogs.dart';
 import '../widgets/shape_options.dart';
+import '../services/copy_exporter.dart';
+import '../widgets/share_button.dart';
 
 /// 문서 보기 + 메모 화면.
 ///
@@ -358,6 +361,18 @@ class _ViewerScreenState extends State<ViewerScreen> {
     _flash(r.pin.number);
   }
 
+  /// 공유용 메모 사본 (메모가 없으면 null)
+  MemoCopyBuilder? _memoCopy() {
+    if (_memo.isEmpty) return null;
+    final path = widget.document.localPath;
+    final memo = _memo;
+    final base = p.basenameWithoutExtension(widget.document.displayName);
+    final pdf = _isPdf;
+    return () async => pdf
+        ? (await CopyExporter.pdfWithMemo(path, memo), '${base}_메모.pdf')
+        : (await CopyExporter.imageWithMemo(path, memo), '${base}_메모.png');
+  }
+
   Future<void> _save() async {
     MemoStore.save(widget.document, _memo);
     final saved = await showSaveCopySheet(context, widget.document, _memo);
@@ -414,6 +429,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
             ],
           ),
           actions: [
+            if (_loadError == null)
+              ShareButton(document: widget.document, memoCopy: _memoCopy),
             IconButton(
               tooltip: '메모 목록',
               onPressed: _loadError == null ? _showList : null,

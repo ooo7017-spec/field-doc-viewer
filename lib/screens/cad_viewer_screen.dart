@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
 
+import 'package:path/path.dart' as p;
 import 'package:flutter/gestures.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
@@ -22,6 +23,7 @@ import '../widgets/color_palette.dart';
 import '../widgets/pin_widgets.dart' show askMemoText;
 import '../widgets/save_copy_sheet.dart';
 import '../widgets/shape_options.dart';
+import '../widgets/share_button.dart';
 
 /// 메모·치수 도구
 enum _Tool { hand, distance, area, pin, text, pen, shape, eraser }
@@ -249,6 +251,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
                   _resetDraft();
                 }),
               ),
+            ShareButton(document: widget.document, memoCopy: _memoCopy),
             IconButton(
               tooltip: '전체 보기',
               icon: const Icon(Icons.fit_screen),
@@ -902,6 +905,29 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
       _resetDraft();
     });
     if (t == _Tool.distance || t == _Tool.area || t == _Tool.shape) _ensureSnap();
+  }
+
+  /// 공유용 메모 사본 (메모가 없으면 null)
+  MemoCopyBuilder? _memoCopy() {
+    final doc = _doc, v = _view;
+    if (doc == null || v == null || _size.isEmpty || _memo.isEmpty) return null;
+    final x = _x;
+    final size = _size;
+    final memo = _memo.copy();
+    final hidden = {..._hidden};
+    final base = p.basenameWithoutExtension(widget.document.displayName);
+    return () async => (
+          await CadExporter.pdf(
+            doc: doc,
+            hiddenLayers: hidden,
+            block: doc.drawing.modelBlock,
+            x: x,
+            viewSize: size,
+            memo: memo,
+            title: widget.document.displayName,
+          ),
+          '${base}_메모.pdf',
+        );
   }
 
   Future<void> _saveCopy() async {

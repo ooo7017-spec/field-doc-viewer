@@ -9,6 +9,7 @@ import '../services/docx_reader.dart';
 import '../services/hwp/hwp_reader.dart';
 import '../services/local_fs.dart';
 import '../widgets/wheel_pan.dart';
+import '../widgets/share_button.dart';
 
 /// 한글(.hwp, .hwpx)·워드(.docx) 보기. 쪽 나눔 없이 한 장으로 이어서 보여주고, 두 손가락으로 확대한다.
 class HwpViewerScreen extends StatefulWidget {
@@ -78,6 +79,7 @@ class _HwpViewerScreenState extends State<HwpViewerScreen> {
       appBar: AppBar(
         title: Text(widget.document.displayName, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
+          ShareButton(document: widget.document),
           if (d != null)
             IconButton(
               tooltip: '폭 맞춤',

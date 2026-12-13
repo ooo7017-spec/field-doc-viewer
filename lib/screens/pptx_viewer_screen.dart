@@ -6,6 +6,7 @@ import '../services/hwp/hwp_doc.dart';
 import '../services/local_fs.dart';
 import '../services/pptx_reader.dart';
 import '../widgets/wheel_pan.dart';
+import '../widgets/share_button.dart';
 
 /// 파워포인트(.pptx) 보기: 슬라이드를 위에서 아래로 이어서 보여주고, 두 손가락으로 확대한다.
 class PptxViewerScreen extends StatefulWidget {
@@ -56,6 +57,7 @@ class _PptxViewerScreenState extends State<PptxViewerScreen> {
       appBar: AppBar(
         title: Text(widget.document.displayName, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
+          ShareButton(document: widget.document),
           if (d != null)
             IconButton(tooltip: '폭 맞춤', onPressed: () => setState(() => _fitFor = null), icon: const Icon(Icons.fit_screen_outlined)),
           const SizedBox(width: 8),
