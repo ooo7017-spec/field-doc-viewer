@@ -120,7 +120,7 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     return Scaffold(
       appBar: AppBar(
-        title: const Text('현장 문서', style: TextStyle(fontWeight: FontWeight.w700)),
+        title: Text(LocalFs.isWeb ? 'EcoViewer' : '현장 문서', style: const TextStyle(fontWeight: FontWeight.w700)),
         actions: [
           if (LocalFs.isWeb)
             IconButton(
@@ -617,7 +617,7 @@ class _WideHomeState extends State<_WideHome> {
             ),
             const SizedBox(width: 10),
             const Expanded(
-              child: Text('현장 문서', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF16202B))),
+              child: Text('EcoViewer', style: TextStyle(fontSize: 17, fontWeight: FontWeight.w800, color: Color(0xFF16202B))),
             ),
             IconButton(tooltip: '백업 · 이사', icon: const Icon(Icons.move_up_outlined, size: 20), onPressed: widget.onBackup),
             IconButton(tooltip: 'NAS 설정', icon: const Icon(Icons.settings_outlined, size: 20), onPressed: widget.onSettings),
