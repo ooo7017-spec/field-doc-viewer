@@ -1,4 +1,5 @@
 import 'package:field_doc_viewer/models/annotation.dart';
+import 'package:field_doc_viewer/models/cad_memo.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -16,5 +17,26 @@ void main() {
     expect(memo.pageIfAny(0)!.measures, isEmpty);
     memo.undo();
     expect(memo.pageIfAny(0)!.measures, [m]);
+  });
+
+  test('치수 이름: 표시·저장·되돌리기', () {
+    final memo = DocumentMemo();
+    final m = Measure(kind: MeasureKind.area, points: const [Offset(0, 0), Offset(0.1, 0), Offset(0.1, 0.1)], color: const Color(0xFF000000));
+    memo.addMeasure(0, m);
+    const sc = (mmPerWidth: 10000.0, label: '1/100');
+    memo.renameMeasure(m, '거실');
+    expect(MeasureMath.label(m, 1, sc), '거실 0.50 m²');
+    expect(MeasureMath.areaM2(m, 1, sc), closeTo(0.5, 1e-9));
+    final back = DocumentMemo.fromJson(memo.toJson());
+    expect(back.pageIfAny(0)!.measures.single.name, '거실');
+    memo.undo();
+    expect(m.name, '');
+    expect(MeasureMath.label(m, 1, sc), '0.50 m²');
+  });
+
+  test('캐드 치수 이름은 값 앞에 붙는다', () {
+    final e = CadItem(id: 'a', kind: CadItemKind.distance, points: const [Offset(0, 0), Offset(3600, 0)], color: const Color(0xFF000000), text: '복도 폭');
+    expect(CadMeasure.label(e), '복도 폭 3,600 mm');
+    expect(CadMeasure.value(e), '3,600 mm');
   });
 }

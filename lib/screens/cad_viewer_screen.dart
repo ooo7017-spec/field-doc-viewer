@@ -899,14 +899,36 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
   }
 
   Future<void> _openMeasure(CadItem m) async {
-    final del = await askDeleteMeasure(context,
-        label: CadMeasure.label(m), color: m.color, title: m.kind == CadItemKind.area ? '면적' : '거리');
-    if (!del || !mounted) return;
+    final act = await showMeasureDialog(context,
+        value: CadMeasure.value(m), name: m.text, color: m.color, title: m.kind == CadItemKind.area ? '면적' : '거리');
+    if (act == null || !mounted) return;
     _pushUndo();
     _memo.remove(m);
+    if (act is MeasureRename) {
+      // 다른 기기와 합칠 때 새 이름이 이기도록 새 번호로 바꿔 넣는다
+      _memo.add(CadItem(id: CadItem.newId(), kind: m.kind, points: m.points, color: m.color, text: act.name, created: m.created));
+    }
     _resetDraft();
     _changed();
   }
+
+  List<MeasureRow> _measureRows() => [
+        for (final e in _memo.items)
+          if (e.kind == CadItemKind.distance || e.kind == CadItemKind.area)
+            (
+              key: e.id,
+              name: e.text,
+              value: CadMeasure.value(e),
+              color: e.color,
+              m2: e.kind == CadItemKind.area ? CadMeasure.area(e.points) / 1e6 : null,
+              page: null,
+            ),
+      ];
+
+  void _showMeasureList() => showMeasureList(context, _measureRows, (key) async {
+        final m = _memo.items.where((e) => e.id == key).firstOrNull;
+        if (m != null) await _openMeasure(m);
+      });
 
   Future<void> _openPin(CadItem pin) async {
     final act = await showDialog<String>(
@@ -1007,14 +1029,14 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
     if (_snapBuilding) return '도면의 점을 준비하는 중…';
     switch (_tool) {
       case _Tool.hand:
-        return '손: 도면 이동·확대. 핀을 누르면 메모가, 치수를 누르면 지우기가 열려요.';
+        return '손: 도면 이동·확대. 핀을 누르면 메모가, 치수를 누르면 이름 붙이기·지우기가 열려요.';
       case _Tool.distance:
         return _mPts.isEmpty
-            ? '거리: 첫 점을 누르세요. 끌면 손가락 위 십자선으로 맞춰요. 넣은 치수는 숫자를 누르면 지울 수 있어요.'
+            ? '거리: 첫 점을 누르세요. 끌면 손가락 위 십자선으로 맞춰요. 넣은 치수는 숫자를 누르면 이름 붙이기·지우기.'
             : '거리: 두 번째 점을 누르세요.';
       case _Tool.area:
         return _mPts.isEmpty
-            ? '면적: 꼭짓점을 차례로 누르세요. 넣은 치수는 숫자를 누르면 지울 수 있어요.'
+            ? '면적: 꼭짓점을 차례로 누르세요. 넣은 치수는 숫자를 누르면 이름 붙이기·지우기.'
             : _mPts.length < 3 ? '면적: 꼭짓점을 차례로 누르세요 (${_mPts.length}개).' : '면적: 더 누르거나 첫 점을 누르면/완료를 누르면 끝나요.';
       case _Tool.pin:
         return '핀: 메모를 붙일 곳을 누르세요.';
@@ -1050,6 +1072,12 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
           ],
           if (_tool == _Tool.area && _mPts.isNotEmpty)
             FilledButton(onPressed: _mPts.length >= 3 ? _finishArea : null, child: const Text('완료')),
+          if ((_tool == _Tool.distance || _tool == _Tool.area) && _mPts.isEmpty)
+            IconButton(
+              tooltip: '치수 목록',
+              onPressed: _showMeasureList,
+              icon: const Icon(Icons.format_list_numbered),
+            ),
           if ((_tool == _Tool.distance || _tool == _Tool.area) && _mPts.isEmpty)
             TextButton.icon(
               onPressed: _undo.isEmpty ? null : _undoLast,

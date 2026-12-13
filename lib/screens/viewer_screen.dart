@@ -276,12 +276,36 @@ class _ViewerScreenState extends State<ViewerScreen> {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
   Future<void> _measureTap(int pageIndex, Measure m) async {
-    final label = MeasureMath.label(m, _aspect(pageIndex), _memo.pageIfAny(pageIndex)?.scale);
-    final del = await askDeleteMeasure(context, label: label, color: m.color);
-    if (!del || !mounted) return;
-    _memo.removeMeasure(pageIndex, m);
+    final value = MeasureMath.value(m, _aspect(pageIndex), _memo.pageIfAny(pageIndex)?.scale);
+    final act = await showMeasureDialog(context,
+        value: value, name: m.name, color: m.color, title: m.kind == MeasureKind.area ? '면적' : '치수');
+    if (act == null || !mounted) return;
+    switch (act) {
+      case MeasureDelete():
+        _memo.removeMeasure(pageIndex, m);
+      case MeasureRename(:final name):
+        _memo.renameMeasure(m, name);
+    }
     _changed();
   }
+
+  List<MeasureRow> _measureRows() => [
+        for (final i in _memo.annotatedPages)
+          for (final m in _memo.pageIfAny(i)!.measures)
+            (
+              key: (i, m),
+              name: m.name,
+              value: MeasureMath.value(m, _aspect(i), _memo.pageIfAny(i)!.scale),
+              color: m.color,
+              m2: MeasureMath.areaM2(m, _aspect(i), _memo.pageIfAny(i)!.scale),
+              page: _pageCount > 1 ? '${i + 1} 페이지' : null,
+            ),
+      ];
+
+  void _showMeasureList() => showMeasureList(context, _measureRows, (key) async {
+        final (i, m) = key as (int, Measure);
+        await _measureTap(i, m);
+      });
 
   Future<void> _measureDone(MeasureMode mode, List<Offset> pts) async {
     final pageIndex = _page - 1;
@@ -760,13 +784,18 @@ extension on _ViewerScreenState {
                   label: Text(scale == null ? '축척 없음' : '축척 ${scale.label}'),
                   onPressed: _chooseScale,
                 ),
+                ActionChip(
+                  avatar: const Icon(Icons.format_list_numbered, size: 18),
+                  label: const Text('치수 목록'),
+                  onPressed: _showMeasureList,
+                ),
               ]),
               const SizedBox(height: 6),
               Row(children: [
                 Expanded(
                   child: Text(
                     d.points.isEmpty && d.mode != MeasureMode.calibrate
-                        ? '${d.mode.hint(0)} · 넣은 치수는 숫자를 누르면 지울 수 있어요'
+                        ? '${d.mode.hint(0)} · 넣은 치수는 숫자를 누르면 이름 붙이기·지우기'
                         : d.mode.hint(d.points.length),
                     style: const TextStyle(fontSize: 13, color: Color(0xFF3D4A57)),
                   ),

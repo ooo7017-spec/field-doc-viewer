@@ -61,13 +61,20 @@ class CadExporter {
         ..sort((a, b) => a.number.compareTo(b.number));
       final measures = memo.items.where((e) => e.kind == CadItemKind.distance || e.kind == CadItemKind.area).toList();
       final notes = memo.items.where((e) => e.kind == CadItemKind.text).toList();
+      final areas = measures.where((e) => e.kind == CadItemKind.area).toList();
+      final areaTotal = areas.fold<double>(0, (s, e) => s + CadMeasure.area(e.points) / 1e6);
       if (pins.isNotEmpty || measures.isNotEmpty || notes.isNotEmpty) {
         final lines = <String>[
           title,
           '만든 날: ${DateFormat('yyyy-MM-dd HH:mm').format(DateTime.now())}  ·  치수는 도면 단위(mm)',
           '',
           if (pins.isNotEmpty) ...['[위치 메모]', for (final p in pins) '${p.number}. ${p.text}', ''],
-          if (measures.isNotEmpty) ...['[치수]', for (var i = 0; i < measures.length; i++) '${i + 1}. ${CadMeasure.label(measures[i])}', ''],
+          if (measures.isNotEmpty) ...[
+            '[치수]',
+            for (var i = 0; i < measures.length; i++) '${i + 1}. ${CadMeasure.label(measures[i])}',
+            if (areas.length >= 2) '면적 ${areas.length}개 합계: ${areaTotal.toStringAsFixed(2)} m²',
+            '',
+          ],
           if (notes.isNotEmpty) ...['[글자 메모]', for (final n in notes) '- ${n.text}'],
         ];
         _listPages(pdf, pp.PdfTtfFont(pdf, ByteData.sublistView(fontBytes)), lines);

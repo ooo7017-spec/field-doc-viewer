@@ -112,9 +112,12 @@ class PinNote {
 /// 도면 위에서 잰 치수 하나 (거리, 기울기, 면적).
 /// 값은 저장하지 않고 그릴 때마다 페이지 축척으로 계산한다. 축척을 고치면 숫자도 같이 바뀐다.
 class Measure {
-  Measure({required this.kind, required this.points, required this.color});
+  Measure({required this.kind, required this.points, required this.color, this.name = ''});
 
   final MeasureKind kind;
+
+  /// 이름 (예: 거실). 비어 있으면 값만 보인다
+  String name;
 
   /// 비율 좌표. 거리·기울기는 2개, 면적은 3개 이상.
   final List<Offset> points;
@@ -124,12 +127,14 @@ class Measure {
         'k': kind.name,
         'p': points.map(_offJ).toList(),
         'c': color.toARGB32(),
+        if (name.isNotEmpty) 't': name,
       };
 
   factory Measure.fromJson(Map<String, dynamic> j) => Measure(
         kind: MeasureKind.values.byName(j['k'] as String),
         points: (j['p'] as List).map((e) => _off(e as List)).toList(),
         color: Color(j['c'] as int),
+        name: j['t'] as String? ?? '',
       );
 }
 
@@ -201,8 +206,20 @@ class MeasureMath {
     return '$b mm';
   }
 
-  /// 화면·사본에 표시할 글자
+  /// 화면·사본에 표시할 글자 (이름이 있으면 앞에 붙인다)
   static String label(Measure m, double aspect, PageScale? scale) {
+    final v = value(m, aspect, scale);
+    return m.name.isEmpty ? v : '${m.name} $v';
+  }
+
+  /// 면적(m²). 면적 치수가 아니거나 축척이 없으면 null
+  static double? areaM2(Measure m, double aspect, PageScale? scale) {
+    if (m.kind != MeasureKind.area || scale == null) return null;
+    return area(m.points, aspect) * scale.mmPerWidth * scale.mmPerWidth / 1e6;
+  }
+
+  /// 값만 (이름 없이)
+  static String value(Measure m, double aspect, PageScale? scale) {
     switch (m.kind) {
       case MeasureKind.distance:
         if (scale == null) return '축척 없음';
@@ -385,8 +402,8 @@ class DocumentMemo {
       final a = MeasureMath.labelAnchor(m);
       final c = Offset(a.dx * size.width, a.dy * size.height);
       final dx = (tap.dx - c.dx).abs(), dy = (tap.dy - c.dy).abs();
-      // 숫자 상자 크기 정도 (손가락 여유 포함)
-      if (dx <= fs * 4 + 16 && dy <= fs + 16) {
+      // 숫자 상자 크기 정도 (손가락 여유 포함). 이름이 있으면 그만큼 넓다
+      if (dx <= fs * (4 + m.name.length * 0.55) + 16 && dy <= fs + 16) {
         final d = dx + dy;
         if (d < bestD) {
           bestD = d;
@@ -395,6 +412,12 @@ class DocumentMemo {
       }
     }
     return best;
+  }
+
+  /// 치수 이름 바꾸기 (되돌리기 가능)
+  void renameMeasure(Measure m, String name) {
+    _history.add(_HistoryEntry.renamed(m, m.name));
+    m.name = name;
   }
 
   /// [point] 근처(비율 좌표 [radius] 이내)의 메모 하나를 지운다. 핀은 지우개로 지우지 않는다(실수 방지).
@@ -454,6 +477,10 @@ class DocumentMemo {
       (item as PinNote).text = h.previousText!;
       return;
     }
+    if (h.kind == _Kind.renamed) {
+      (item as Measure).name = h.previousText!;
+      return;
+    }
     if (h.kind == _Kind.scale) {
       h.previousScales!.forEach((i, s) => page(i).scale = s);
       return;
@@ -497,7 +524,7 @@ class DocumentMemo {
   }
 }
 
-enum _Kind { added, removed, edited, scale }
+enum _Kind { added, removed, edited, scale, renamed }
 
 class _HistoryEntry {
   _HistoryEntry.added(this.pageIndex, this.item)
@@ -513,6 +540,12 @@ class _HistoryEntry {
       : item = pin,
         pageIndex = -1,
         kind = _Kind.edited,
+        index = null,
+        previousScales = null;
+  _HistoryEntry.renamed(Measure m, this.previousText)
+      : item = m,
+        pageIndex = -1,
+        kind = _Kind.renamed,
         index = null,
         previousScales = null;
   _HistoryEntry.scale(this.previousScales)

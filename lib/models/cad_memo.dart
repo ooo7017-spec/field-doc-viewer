@@ -156,7 +156,15 @@ class CadMeasure {
     return '$b';
   }
 
+  /// 이름(예: 거실)이 있으면 앞에 붙인다
   static String label(CadItem e) {
+    if (e.kind != CadItemKind.distance && e.kind != CadItemKind.area) return e.text;
+    final v = value(e);
+    return e.text.isEmpty ? v : '${e.text} $v';
+  }
+
+  /// 값만 (이름 없이)
+  static String value(CadItem e) {
     switch (e.kind) {
       case CadItemKind.distance:
         return '${mm(length(e.points[0], e.points[1]))} mm';
