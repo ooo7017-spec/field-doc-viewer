@@ -138,6 +138,9 @@ $hit = Find-XrefFile 'Z:\옛날PC\양식\도곽.dwg' $dwgDir (Join-Path $root '�
 Check '외부참조: 다른 PC 경로여도 이름으로 찾기' ($hit -and $hit.EndsWith('도곽.dwg'))
 $hit = Find-XrefFile '../공통/도곽.dwg' $dwgDir (Join-Path $root '공유')
 Check '외부참조: 상대경로' ($hit -and $hit.EndsWith('도곽.dwg'))
+New-Item -ItemType Directory -Path (Join-Path $root '공유/a/b/c/d') -Force | Out-Null
+Set-Content -LiteralPath (Join-Path $root '공유/먼곳.dwg') 'x'
+Check '외부참조: 위로 2단계까지만 찾기' ($null -eq (Find-XrefFile '먼곳.dwg' (Join-Path $root '공유/a/b/c/d') (Join-Path $root '공유')))
 Check '외부참조: 없으면 null' ($null -eq (Find-XrefFile '없는파일.dwg' $dwgDir (Join-Path $root '공유')))
 Set-Content -LiteralPath (Join-Path $dwgDir 'whgtxt.shx') 'x'
 Check '글꼴: 도면 폴더에 있음' (Test-FontAvailable 'whgtxt.shx' @($dwgDir))

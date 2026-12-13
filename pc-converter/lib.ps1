@@ -243,7 +243,8 @@ function Test-RectCoords([double[]]$Coords) {
 
 # 외부참조 파일 찾기: 적힌 경로 -> 도면 폴더 기준 상대경로 -> 같은 이름을 도면 폴더와 위 폴더들에서 검색
 # $Deadline: 이 시각이 지나면 위 폴더 찾기를 그만둔다 (NAS 맨 위 폴더는 넓어서 오래 걸릴 수 있음)
-function Find-XrefFile([string]$XrefPath, [string]$DwgDir, [string]$StopAt, [datetime]$Deadline = [datetime]::MaxValue) {
+# $MaxUp: 도면 폴더에서 위로 몇 단계까지만 올라가 볼지 (백도면은 보통 가까이 있다)
+function Find-XrefFile([string]$XrefPath, [string]$DwgDir, [string]$StopAt, [datetime]$Deadline = [datetime]::MaxValue, [int]$MaxUp = 2) {
   if ([string]::IsNullOrWhiteSpace($XrefPath)) { return $null }
   if ([IO.Path]::IsPathRooted($XrefPath) -and (Test-Path -LiteralPath $XrefPath)) { return $XrefPath }
   $rel = Join-Path $DwgDir $XrefPath
@@ -253,11 +254,12 @@ function Find-XrefFile([string]$XrefPath, [string]$DwgDir, [string]$StopAt, [dat
   # 1) 도면 폴더와 그 아래 2단계
   $hit = Get-ChildItem -LiteralPath $DwgDir -Filter $name -Recurse -Depth 2 -File -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($hit) { return $hit.FullName }
-  # 2) 위 폴더로 올라가며 (공유 폴더 맨 위까지), 각 폴더와 그 아래 1단계
-  $dir = Split-Path -Parent $DwgDir
-  while ($dir -and $dir.Length -ge $StopAt.Length) {
+  # 2) 위 폴더로 $MaxUp 단계까지 올라가며 (공유 폴더 맨 위는 넘지 않음), 각 폴더와 그 아래 2단계
+  $dir = Split-Path -Parent $DwgDir; $up = 0
+  while ($dir -and $dir.Length -ge $StopAt.Length -and $up -lt $MaxUp) {
+    $up++
     if ((Get-Date) -gt $Deadline) { return $null }
-    $hit = Get-ChildItem -LiteralPath $dir -Filter $name -Recurse -Depth 1 -File -ErrorAction SilentlyContinue | Select-Object -First 1
+    $hit = Get-ChildItem -LiteralPath $dir -Filter $name -Recurse -Depth 2 -File -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($hit) { return $hit.FullName }
     if ($dir.TrimEnd('\') -eq $StopAt.TrimEnd('\')) { break }
     $dir = Split-Path -Parent $dir
