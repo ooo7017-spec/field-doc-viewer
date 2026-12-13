@@ -75,6 +75,7 @@ flutter:
   # To add assets to your application, add an assets section, like this:
   assets:
     - assets/fonts/NanumGothic-Bold.ttf
+    - assets/brand/logo_horizontal.png
 
   # 도면 글자용 (나눔고딕, SIL OFL)
   fonts:
@@ -113,5 +114,5 @@ flutter_launcher_icons:
   ios: true
   image_path: "assets/icon/icon_square.png"
   remove_alpha_ios: true
-  adaptive_icon_background: "#1F5FD1"
+  adaptive_icon_background: "#0C447C"
   adaptive_icon_foreground: "assets/icon/icon_fg.png"

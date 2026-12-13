@@ -462,3 +462,31 @@ function Get-WildcardEscaped([string]$Name) {
   foreach ($ch in $Name.ToCharArray()) { if ('#@.*?~[]-,`'.IndexOf($ch) -ge 0) { [void]$sb.Append('`') }; [void]$sb.Append($ch) }
   return $sb.ToString()
 }
+
+# 도면 범위가 멀리 떨어진 개체 때문에 비정상적으로 크면, 후보(블록)들로 범위를 다시 잡는다.
+# 큰 후보 10개의 가운데 크기보다 20배 넘게 큰 후보는 '떨어진 개체'로 보고 뺀다.
+# 결과: Changed, W, H, Outliers(뺀 후보)
+function Get-RobustExtents($Candidates, [double]$ExtW, [double]$ExtH) {
+  $list = @($Candidates)
+  $res = @{ Changed = $false; W = $ExtW; H = $ExtH; Outliers = @() }
+  if ($list.Count -lt 2) { return $res }
+  $sizes = @($list | ForEach-Object { [Math]::Max($_.MaxX - $_.MinX, $_.MaxY - $_.MinY) } | Sort-Object -Descending)
+  $top = @($sizes | Select-Object -First 10)
+  $med = $top[[int][Math]::Floor(($top.Count - 1) / 2)]
+  if ($top.Count -ge 3) { $med = $top[[int][Math]::Floor($top.Count / 2)] }
+  if ($med -le 0) { return $res }
+  $out = @(); $keep = @()
+  foreach ($c in $list) {
+    $L = [Math]::Max($c.MaxX - $c.MinX, $c.MaxY - $c.MinY)
+    if ($L -gt 20 * $med) { $out += $c } else { $keep += $c }
+  }
+  if ($keep.Count -eq 0) { return $res }
+  $x1 = ($keep | Measure-Object -Property MinX -Minimum).Minimum; $x2 = ($keep | Measure-Object -Property MaxX -Maximum).Maximum
+  $y1 = ($keep | Measure-Object -Property MinY -Minimum).Minimum; $y2 = ($keep | Measure-Object -Property MaxY -Maximum).Maximum
+  $w = $x2 - $x1; $h = $y2 - $y1
+  # 원래 범위가 블록들 범위보다 5배 넘게 클 때만 바꾼다
+  if ([Math]::Max($ExtW, $ExtH) -gt 5 * [Math]::Max($w, $h) -and $w -gt 0 -and $h -gt 0) {
+    $res.Changed = $true; $res.W = $w; $res.H = $h; $res.Outliers = $out
+  }
+  return $res
+}

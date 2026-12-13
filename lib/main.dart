@@ -41,13 +41,14 @@ class _StartupError extends StatelessWidget {
 class FieldDocApp extends StatelessWidget {
   const FieldDocApp({super.key});
 
-  static const brand = Color(0xFF1F5FD1);
+  // ecoviewer 브랜드 색 (아이콘과 같은 파랑)
+  static const brand = Color(0xFF185FA5);
 
   @override
   Widget build(BuildContext context) {
     final scheme = ColorScheme.fromSeed(seedColor: brand, primary: brand);
     return MaterialApp(
-      title: '현장 문서',
+      title: 'ecoviewer',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: scheme,

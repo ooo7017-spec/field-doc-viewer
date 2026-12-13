@@ -44,7 +44,12 @@ class _HomeScreenState extends State<HomeScreen> {
   Widget build(BuildContext context) {
     return Scaffold(
       appBar: AppBar(
-        title: const Text('현장 문서', style: TextStyle(fontWeight: FontWeight.w700)),
+        title: Image.asset(
+          'assets/brand/logo_horizontal.png',
+          height: 32,
+          semanticLabel: 'ecoviewer',
+          errorBuilder: (_, _, _) => const Text('ecoviewer', style: TextStyle(fontWeight: FontWeight.w700)),
+        ),
         actions: [
           IconButton(
             tooltip: 'NAS 설정',
