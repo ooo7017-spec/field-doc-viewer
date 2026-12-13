@@ -207,6 +207,39 @@
   }
 
   // 첫 화면이 그려지면 "여는 중" 지우기
+  // PC 브라우저: 바탕화면·탐색기에서 파일을 끌어다 놓으면 연다
+  window.fdvDrop = {
+    listen: function (onHover, onFiles) {
+      var timer = null, shown = false;
+      function hasFiles(e) {
+        var t = e.dataTransfer && e.dataTransfer.types;
+        return !!t && Array.prototype.indexOf.call(t, 'Files') >= 0;
+      }
+      function hover(on) {
+        if (shown !== on) { shown = on; onHover(on); }
+      }
+      window.addEventListener('dragover', function (e) {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        e.dataTransfer.dropEffect = 'copy';
+        hover(true);
+        clearTimeout(timer);
+        timer = setTimeout(function () { hover(false); }, 200);
+      }, true);
+      window.addEventListener('drop', function (e) {
+        if (!hasFiles(e)) return;
+        e.preventDefault();
+        clearTimeout(timer);
+        hover(false);
+        var files = Array.prototype.slice.call(e.dataTransfer.files || []);
+        if (!files.length) return;
+        Promise.all(files.map(function (f) { return f.arrayBuffer(); })).then(function (bufs) {
+          onFiles(files.map(function (f) { return f.name; }), bufs.map(function (b) { return new Uint8Array(b); }));
+        });
+      }, true);
+    }
+  };
+
   window.addEventListener('flutter-first-frame', function () {
     var el = document.getElementById('fdv-loading');
     if (el) el.remove();

@@ -1,3 +1,5 @@
+import 'dart:typed_data';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -135,15 +137,24 @@ class OpenHelper {
         ? await FilePicker.pickFiles(type: FileType.any)
         : await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: _deviceExts);
     if (picked.isEmpty || !context.mounted) return;
+    final files = <(String, Uint8List)>[for (final f in picked) (f.name, await f.xFile.readAsBytes())];
+    if (!context.mounted) return;
+    await openFiles(context, files);
+  }
+
+  /// 기기에서 고르거나 PC 브라우저 창에 끌어다 놓은 파일들을 연다.
+  /// 여러 개면 모두 같은 폴더에 넣어(도면 외부참조) 열 수 있는 것 중 하나를 고르게 한다.
+  static Future<void> openFiles(BuildContext context, List<(String, Uint8List)> files) async {
+    if (files.isEmpty) return;
     final dir = p.join(await LocalFs.appDir(), 'device_files');
     final saved = <String, String>{};
-    for (final f in picked) {
-      final local = p.join(dir, f.name);
-      await LocalFs.writeBytes(local, await f.xFile.readAsBytes());
-      saved[f.name] = local;
+    for (final (fileName, bytes) in files) {
+      final local = p.join(dir, fileName);
+      await LocalFs.writeBytes(local, bytes);
+      saved[fileName] = local;
     }
     if (!context.mounted) return;
-    var name = picked.first.name;
+    var name = files.first.$1;
     final openable = saved.keys.where((n) => isCadFile(n) || _canView(n)).toList();
     if (openable.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$name 형식은 아직 열 수 없어요.')));

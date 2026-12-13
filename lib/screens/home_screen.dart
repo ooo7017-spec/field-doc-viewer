@@ -4,6 +4,7 @@ import 'package:path/path.dart' as p;
 
 import '../models/file_item.dart';
 import '../services/app_state.dart';
+import '../services/file_drop.dart';
 import '../services/incoming_files.dart';
 import '../services/local_fs.dart';
 import '../services/nas_service.dart';
@@ -35,6 +36,47 @@ class _HomeScreenState extends State<HomeScreen> {
         if (mounted) OpenHelper.openIncoming(context, path);
       });
     });
+    // PC 브라우저: 바탕화면·탐색기에서 파일을 끌어다 놓으면 연다
+    if (LocalFs.isWeb) {
+      FileDrop.listen(
+        onHover: (on) {
+          if (mounted) setState(() => _dragging = on);
+        },
+        onFiles: (files) async {
+          if (!mounted) return;
+          await OpenHelper.openFiles(context, files);
+          if (mounted) setState(() {});
+        },
+      );
+    }
+  }
+
+  /// 파일을 창 위로 끌고 있는 중
+  bool _dragging = false;
+
+  Widget _dropOverlay() {
+    return IgnorePointer(
+      child: Material(
+        color: const Color(0xE61F5FD1),
+        child: Container(
+          margin: const EdgeInsets.all(24),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(20),
+            border: Border.all(color: Colors.white, width: 3),
+          ),
+          alignment: Alignment.center,
+          child: const Column(mainAxisSize: MainAxisSize.min, children: [
+            Icon(Icons.file_download_outlined, size: 64, color: Colors.white),
+            SizedBox(height: 16),
+            Text('여기에 놓으면 바로 열려요',
+                style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800, color: Colors.white)),
+            SizedBox(height: 8),
+            Text('도면 · PDF · 한글 · 엑셀 · 워드 · 파워포인트 · 사진',
+                style: TextStyle(fontSize: 14, color: Color(0xFFDCE6F8))),
+          ]),
+        ),
+      ),
+    );
   }
 
   Future<void> _openSettings() async {
@@ -60,6 +102,12 @@ class _HomeScreenState extends State<HomeScreen> {
 
   @override
   Widget build(BuildContext context) {
+    final page = _page(context);
+    if (!_dragging) return page;
+    return Stack(fit: StackFit.expand, children: [page, _dropOverlay()]);
+  }
+
+  Widget _page(BuildContext context) {
     // PC·태블릿 가로 브라우저: 왼쪽 파일 목록 + 오른쪽 큰 보기 칸
     if (DocPane.isWide(context)) {
       return _WideHome(
@@ -341,7 +389,7 @@ class _DeviceTabState extends State<_DeviceTab> {
         if (wide) ...[
           const SizedBox(height: 10),
           const Text(
-            '도면 · PDF · 한글 · 엑셀 · 워드 · 파워포인트 · 사진\n외부참조가 있는 도면은 Ctrl을 누른 채 도면과 참조 파일을 함께 고르세요.',
+            '도면 · PDF · 한글 · 엑셀 · 워드 · 파워포인트 · 사진\n파일을 이 창에 끌어다 놓아도 열려요.\n외부참조가 있는 도면은 도면과 참조 파일을 함께 고르거나 끌어다 놓으세요.',
             style: TextStyle(fontSize: 12.5, height: 1.5, color: Color(0xFF5B6875)),
           ),
         ] else if (LocalFs.isWeb) ...[
@@ -664,7 +712,7 @@ class _PaneWelcome extends StatelessWidget {
             const Text('왼쪽 목록에서 파일을 고르세요',
                 style: TextStyle(fontSize: 22, fontWeight: FontWeight.w800, color: Color(0xFF16202B))),
             const SizedBox(height: 8),
-            const Text('고른 파일이 이 자리에 크게 열려요. 목록은 왼쪽 위 « 버튼으로 접을 수 있어요.',
+            const Text('고른 파일이 이 자리에 크게 열려요. PC의 파일을 이 창에 끌어다 놓아도 돼요.',
                 style: TextStyle(fontSize: 14, color: Color(0xFF5B6875))),
             const SizedBox(height: 22),
             Wrap(spacing: 8, runSpacing: 8, alignment: WrapAlignment.center, children: [
