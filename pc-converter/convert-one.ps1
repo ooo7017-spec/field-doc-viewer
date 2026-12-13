@@ -152,12 +152,14 @@ try {
   Log '  외부참조 확인 중'
   # 블록 하나를 보고 외부참조면 경로를 확인·다시 연결 (현재 범위에서 실행: . $checkXref)
   $checkXref = {
-    param($b, $bn)
-    $isX = $false; try { $isX = [bool]$b.IsXRef } catch {}
-    if (-not $isX) { return }
-    $xp = ''; try { $xp = [string]$b.Path } catch {}
+    param($b, $bn, $xp = $null, $bn2 = $null)
+    if ($null -eq $xp) {
+      $isX = $false; try { $isX = [bool]$b.IsXRef } catch {}
+      if (-not $isX) { return }
+      $xp = ''; try { $xp = [string]$b.Path } catch {}
+    }
     Log "  외부참조: $xp"
-    $found = Find-XrefFile $xp $dwgDir $stopAt
+    $found = Find-XrefFile $xp $dwgDir $stopAt ((Get-Date).AddSeconds(20))
     if (-not $found) { $missing += (Split-Path -Leaf $xp); Log "  외부참조 못 찾음: $xp"; return }
     $asWritten = $xp
     if (-not [IO.Path]::IsPathRooted($xp)) { $asWritten = Join-Path $dwgDir $xp }
@@ -165,6 +167,13 @@ try {
     try { $sameFile = ((Resolve-Path -LiteralPath $asWritten -ErrorAction Stop).ProviderPath -eq $found) } catch {}
     if (-not $sameFile) {
       $ok = $false
+      if (-not $b) {
+        # 빠른 확인에서는 블록을 COM으로 묻지 않았다: 경로를 바꿔야 할 때만 찾는다
+        foreach ($cand in @($bn, $bn2)) {
+          if (-not $cand) { continue }
+          try { $b = Invoke-Com { $doc.Blocks.Item($cand) } 10; $bn = $cand; break } catch {}
+        }
+      }
       try { Invoke-Com { $b.Path = $found } | Out-Null; Invoke-Com { $b.Reload() } | Out-Null; $ok = $true; Log "  외부참조 다시 연결: $xp → $found" }
       catch {
         # ZWCAD가 COM으로 경로 바꾸기를 지원하지 않는 경우: 명령(-XREF 경로)으로 바꾼다
@@ -188,7 +197,7 @@ try {
   try {
     $xf = Join-Path $env:PUBLIC ('fdv_xref_' + [guid]::NewGuid().ToString('N') + '.txt')
     $lisp = '(progn (setq fdvf (open "' + ($xf -replace '\\', '/') + '" "w") fdvb (tblnext "BLOCK" T))' +
-      '(while fdvb (if (= 4 (logand 4 (cdr (assoc 70 fdvb)))) (write-line (cdr (assoc 2 fdvb)) fdvf)) (setq fdvb (tblnext "BLOCK")))' +
+      '(while fdvb (if (= 4 (logand 4 (cdr (assoc 70 fdvb)))) (write-line (strcat (cdr (assoc 2 fdvb)) "\t" (if (assoc 1 fdvb) (cdr (assoc 1 fdvb)) "")) fdvf)) (setq fdvb (tblnext "BLOCK")))' +
       '(write-line "<<FDV-END>>" fdvf) (close fdvf) (setq fdvf nil fdvb nil) (princ))' + "`n"
     Invoke-Com { $doc.SendCommand($lisp) } 30 | Out-Null
     $until = (Get-Date).AddSeconds(15); $bytes = $null
@@ -201,21 +210,18 @@ try {
     }
     Remove-Item -LiteralPath $xf -Force -ErrorAction SilentlyContinue
     if (-not $bytes -or -not [Text.Encoding]::ASCII.GetString($bytes).Contains('<<FDV-END>>')) { throw '리습 결과 파일이 안 생김' }
-    $encs = @([Text.Encoding]::Default, [Text.Encoding]::UTF8)
-    $xblocks = @()
-    $lines = @(($encs[0].GetString($bytes)) -split "`r?`n" | Where-Object { $_ -and $_ -ne '<<FDV-END>>' })
-    $lines8 = @(($encs[1].GetString($bytes)) -split "`r?`n" | Where-Object { $_ -and $_ -ne '<<FDV-END>>' })
+    # 한 줄 = 블록 이름 <탭> 외부참조 경로. 블록마다 COM으로 묻지 않는다 (ZWCAD가 바쁘면 한 번에 수십 초씩 걸림)
+    $lines = @(([Text.Encoding]::Default.GetString($bytes)) -split "`r?`n" | Where-Object { $_ -and $_ -ne '<<FDV-END>>' })
+    $lines8 = @(([Text.Encoding]::UTF8.GetString($bytes)) -split "`r?`n" | Where-Object { $_ -and $_ -ne '<<FDV-END>>' })
+    Log "  외부참조 $($lines.Count)개 (빠른 확인)"
     for ($k = 0; $k -lt $lines.Count; $k++) {
-      $blk = $null; $nm = $null
-      foreach ($cand in @($lines[$k], $lines8[$k])) {
-        if (-not $cand) { continue }
-        try { $blk = Invoke-Com { $doc.Blocks.Item($cand) } 30; $nm = $cand; break } catch {}
-      }
-      if (-not $blk) { throw "외부참조 이름을 못 찾음: $($lines[$k])" }
-      $xblocks += ,@($blk, $nm)
+      $parts = $lines[$k] -split "`t", 2
+      $parts8 = @('', ''); if ($k -lt $lines8.Count) { $parts8 = $lines8[$k] -split "`t", 2 }
+      $xpath = if ($parts.Count -gt 1) { $parts[1] } else { '' }
+      # 경로를 ANSI로 읽어 못 찾으면 UTF-8로 읽은 쪽을 쓴다
+      if ($parts8.Count -gt 1 -and $parts8[1] -ne $xpath -and -not (Find-XrefFile $xpath $dwgDir $stopAt ((Get-Date).AddSeconds(5)))) { $xpath = $parts8[1] }
+      . $checkXref $null $parts[0] $xpath $parts8[0]
     }
-    Log "  외부참조 $($xblocks.Count)개 (빠른 확인)"
-    foreach ($xb in $xblocks) { . $checkXref $xb[0] $xb[1] }
     $fastDone = $true
   } catch { Log "  빠른 외부참조 확인 실패, 하나씩 확인: $($_.Exception.Message)"; $missing = @() }
   if (-not $fastDone) {
