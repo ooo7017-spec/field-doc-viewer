@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
@@ -43,6 +44,12 @@ class ViewerScreen extends StatefulWidget {
 
 class _ViewerScreenState extends State<ViewerScreen> {
   DocumentMemo _memo = DocumentMemo();
+
+  /// 열 때 이미 있던 메모 (JSON). "저장 안 함"으로 닫으면 이 상태로 되돌린다
+  String? _openedMemo;
+
+  /// "저장 안 함"으로 닫는 중: 닫을 때 자동 보관하지 않음
+  bool _discarding = false;
   final PdfViewerController _pdfController = PdfViewerController();
 
   PdfDocument? _pdf;
@@ -91,6 +98,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
   Future<void> _load() async {
     final memo = await MemoStore.load(widget.document);
+    _openedMemo = memo.isBlank ? null : jsonEncode(memo.toJson());
     if (mounted) setState(() => _memo = memo);
     try {
       if (_isPdf) {
@@ -165,7 +173,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   void dispose() {
     _focusTimer?.cancel();
     _saveTimer?.cancel();
-    MemoStore.save(widget.document, _memo);
+    if (!_discarding) MemoStore.save(widget.document, _memo);
     _pdf?.dispose();
     _zoom.dispose();
     _draft.dispose();
@@ -179,7 +187,20 @@ class _ViewerScreenState extends State<ViewerScreen> {
       _repaint++;
     });
     _saveTimer?.cancel();
-    _saveTimer = Timer(const Duration(milliseconds: 800), () => MemoStore.save(widget.document, _memo));
+    _saveTimer = Timer(const Duration(milliseconds: 800), () {
+      if (!_discarding) MemoStore.save(widget.document, _memo);
+    });
+  }
+
+  /// 이번에 쓴 메모를 버리고 열 때 상태로 되돌려 보관
+  Future<void> _discardChanges() async {
+    _discarding = true;
+    _saveTimer?.cancel();
+    final before = _openedMemo;
+    await MemoStore.save(
+      widget.document,
+      before == null ? DocumentMemo() : DocumentMemo.fromJson(jsonDecode(before) as Map<String, dynamic>),
+    );
   }
 
   void _toggleMemo() {
@@ -430,7 +451,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
   Future<void> _save() async {
     MemoStore.save(widget.document, _memo);
     final saved = await showSaveCopySheet(context, widget.document, _memo);
-    if (saved == true) setState(() => _unsavedCopy = false);
+    if (saved == true) {
+      // 사본에 담긴 상태까지는 "저장 안 함"으로 닫아도 남긴다
+      _openedMemo = _memo.isBlank ? null : jsonEncode(_memo.toJson());
+      setState(() => _unsavedCopy = false);
+    }
   }
 
   Future<bool> _confirmLeave() async {
@@ -439,9 +464,14 @@ class _ViewerScreenState extends State<ViewerScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('메모를 사본으로 저장할까요?'),
-        content: const Text('메모는 이 기기에 남아 있어서 다시 열면 이어서 볼 수 있어요. NAS에 공유하려면 사본으로 저장하세요.'),
+        content: const Text('저장하지 않으면 이번에 쓴 메모는 지워지고 닫혀요.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, 'leave'), child: const Text('나중에')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('취소')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'leave'),
+            style: TextButton.styleFrom(foregroundColor: const Color(0xFFB3261E)),
+            child: const Text('저장 안 함'),
+          ),
           FilledButton(onPressed: () => Navigator.pop(ctx, 'save'), child: const Text('사본 저장')),
         ],
       ),
@@ -450,7 +480,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
       await _save();
       return !_unsavedCopy;
     }
-    return r == 'leave';
+    if (r == 'leave') {
+      await _discardChanges();
+      return true;
+    }
+    return false;
   }
 
   @override
