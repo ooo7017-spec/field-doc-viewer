@@ -228,6 +228,18 @@ class CadMemoPainter extends CustomPainter {
             mark);
       case 2: // 중심: 동그라미
         canvas.drawCircle(s, 8, mark);
+      case 3: // 근처점(선 위): 모래시계
+        canvas.drawPath(
+            Path()
+              ..moveTo(s.dx - 7, s.dy - 7)
+              ..lineTo(s.dx + 7, s.dy - 7)
+              ..lineTo(s.dx - 7, s.dy + 7)
+              ..lineTo(s.dx + 7, s.dy + 7)
+              ..close(),
+            mark);
+      case 4: // 직교로 맞춘 선 위 점: X
+        canvas.drawLine(s + const Offset(-7, -7), s + const Offset(7, 7), mark);
+        canvas.drawLine(s + const Offset(-7, 7), s + const Offset(7, -7), mark);
       default:
         break;
     }

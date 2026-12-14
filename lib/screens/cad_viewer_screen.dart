@@ -68,6 +68,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
   /// 캐드처럼 검은 바탕이 기본. 흰 바탕(출력용)으로 바꾸면 기억해 둔다
   bool _dark = true;
   static const _kWhiteBg = 'cad.whiteBackground';
+  static const _kOrtho = 'cad.ortho';
   final Set<String> _hidden = {};
 
   // 화면 변환: 화면 = (x*s + tx, -y*s + ty)
@@ -130,6 +131,8 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
   Future<void> _loadBackground() async {
     final prefs = await SharedPreferences.getInstance();
     final dark = !(prefs.getBool(_kWhiteBg) ?? false);
+    final ortho = prefs.getBool(_kOrtho) ?? true;
+    if (mounted && ortho != _ortho) setState(() => _ortho = ortho);
     if (mounted && dark != _dark) {
       setState(() {
         _dark = dark;
@@ -639,12 +642,30 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
     if (_memoMode) WidgetsBinding.instance.addPostFrameCallback((_) => _ensureSnap());
   }
 
-  /// 화면 점 → 도면 점. 근처에 선 끝점·중점·중심이 있으면 그 점에 붙인다.
-  (Offset, int?) _snapAt(Offset screen) {
+  /// 직교: 치수 두 번째 점부터, 붙을 점(끝점·중점·중심)이 없으면 수직·수평으로만
+  bool _ortho = true;
+
+  /// 화면 점 → 도면 점.
+  /// 1) 근처에 선 끝점·중점·중심이 있으면 그 점
+  /// 2) 치수를 재는 중(앞 점이 있음)이고 직교가 켜져 있으면 앞 점에서 수직·수평으로 (그 줄 위에 선이 있으면 선과 만나는 점)
+  /// 3) 근처에 선·원호가 있으면 그 선 위 가장 가까운 점 (근처점)
+  (Offset, int?) _snapAt(Offset screen, {bool measuring = false}) {
     final w = _x.toWorld(screen);
-    final hit = _snap?.nearest(w, 22 / _s);
-    if (hit == null) return (w, null);
-    return (hit.point, hit.kind);
+    final r = 22 / _s;
+    final snap = _snap;
+    final hit = snap?.nearest(w, r);
+    if (hit != null) return (hit.point, hit.kind);
+    if (measuring && _ortho && _mPts.isNotEmpty) {
+      final from = _mPts.last;
+      final horizontal = (w.dx - from.dx).abs() >= (w.dy - from.dy).abs();
+      final o = horizontal ? Offset(w.dx, from.dy) : Offset(from.dx, w.dy);
+      final on = snap?.axisHit(from, horizontal, o, r);
+      if (on != null) return (on, CadSnap.orthoOnLine);
+      return (o, null);
+    }
+    final near = snap?.nearestOnLine(w, r);
+    if (near != null) return (near, CadSnap.nearPoint);
+    return (w, null);
   }
 
   static const _aimLift = Offset(0, 70); // 끌 때는 손가락 위쪽에 십자선
@@ -668,7 +689,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
       _drawing = CadItem(id: CadItem.newId(), kind: CadItemKind.stroke, points: [_x.toWorld(p)], color: _color, size: 3 / _s);
       setState(() {});
     } else {
-      final (w, k) = _snapAt(p - _aimLift);
+      final (w, k) = _snapAt(p - _aimLift, measuring: true);
       setState(() {
         _aim = w;
         _aimKind = k;
@@ -698,7 +719,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
         _memo.add(d);
       }
     } else {
-      final (w, k) = _snapAt(p - _aimLift);
+      final (w, k) = _snapAt(p - _aimLift, measuring: true);
       setState(() {
         _aim = w;
         _aimKind = k;
@@ -861,7 +882,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
             return;
           }
         }
-        final (w, _) = _snapAt(p);
+        final (w, _) = _snapAt(p, measuring: true);
         _addMeasurePoint(w);
       case _Tool.pin:
         final w = _x.toWorld(p);
@@ -1054,8 +1075,8 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
         return '손: 도면 이동·확대. 핀을 누르면 메모가, 치수를 누르면 이름 붙이기·지우기가 열려요.';
       case _Tool.distance:
         return _mPts.isEmpty
-            ? '거리: 첫 점을 누르세요. 끌면 손가락 위 십자선으로 맞춰요. 넣은 치수는 숫자를 누르면 이름 붙이기·지우기.'
-            : '거리: 두 번째 점을 누르세요.';
+            ? '거리: 첫 점을 누르세요. 끌면 십자선으로 맞추고, 선 근처면 선 위에 붙어요. 넣은 치수는 숫자를 누르면 고쳐요.'
+            : _ortho ? '거리: 두 번째 점을 누르세요. 직교가 켜져 있어 수직·수평으로 움직여요.' : '거리: 두 번째 점을 누르세요.';
       case _Tool.area:
         return _mPts.isEmpty
             ? '면적: 꼭짓점을 차례로 누르세요. 넣은 치수는 숫자를 누르면 이름 붙이기·지우기.'
@@ -1081,6 +1102,21 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
         padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
         child: Row(children: [
           Expanded(child: Text(_hint, style: const TextStyle(fontSize: 13, color: Color(0xFF16202B)))),
+          if (_tool == _Tool.distance || _tool == _Tool.area)
+            Padding(
+              padding: const EdgeInsets.only(left: 4),
+              child: FilterChip(
+                label: const Text('직교'),
+                tooltip: '켜면 두 번째 점부터 수직·수평으로만 움직여요 (끝점·중점에는 그대로 붙어요)',
+                selected: _ortho,
+                showCheckmark: false,
+                avatar: Icon(_ortho ? Icons.square_foot : Icons.open_in_full, size: 16),
+                onSelected: (v) {
+                  setState(() => _ortho = v);
+                  SharedPreferences.getInstance().then((p) => p.setBool(_kOrtho, v));
+                },
+              ),
+            ),
           if ((_tool == _Tool.distance || _tool == _Tool.area) && _mPts.isNotEmpty) ...[
             TextButton.icon(
               onPressed: () => setState(() {

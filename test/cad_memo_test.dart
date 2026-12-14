@@ -50,12 +50,51 @@ void main() {
     final a = CadSnap.build(d);
     final b = (await CadSnap.buildInSlices(d, sliceMs: 1))!;
     expect(b.pointCount, a.pointCount);
+    expect(b.lineCount, a.lineCount);
+    expect(b.nearestOnLine(const Offset(50520, 70033), 60), a.nearestOnLine(const Offset(50520, 70033), 60));
     expect(a.pointCount, 2 + 1 + 200 * 200 * 8);
     for (final q in const [Offset(3590, 5), Offset(50510, 70040), Offset(99600, 99640), Offset(250, 260)]) {
       expect(b.nearest(q, 60)?.point, a.nearest(q, 60)?.point);
     }
     expect(b.nearest(const Offset(50490, 70010), 60)!.point, const Offset(50500, 70000));
     expect(await CadSnap.buildInSlices(d, sliceMs: 0, cancelled: () => true), isNull);
+  });
+
+  test('근처점: 선·원호·볼록 구간 위 가장 가까운 점, 블록은 회전해서', () {
+    final col = DwvBlock('기둥', 0, '', 0, 0, [DwvPolyline(0, 1, false, Float64List.fromList([0, 0, 1000, 0]))]);
+    final model = DwvBlock('*Model_Space', 2, '', 0, 0, [
+      DwvPolyline(0, 1, false, Float64List.fromList([0, 0, 10000, 0])),
+      DwvArc(0, 1, 5000, 5000, 1000, 0, math.pi / 2), // 1사분면 원호
+      // (0,8000) → (2000,8000) 반원 (bulge 1, 반시계: 아래로 볼록)
+      DwvBulgePolyline(0, 1, false, Float64List.fromList([0, 8000, 1, 2000, 8000, 0])),
+      // 블록을 (20000,0)에 90도 돌려서: 선이 (20000,0)~(20000,1000)
+      DwvInsert(0, 1, 0, 20000, 0, 1, 1, math.pi / 2, 1, 1, 0, 0, null),
+    ]);
+    final d = CadDoc(DwvDrawing([DwvLayer('0', 2, 0)], [col, model], []), path: 'c.dwg');
+    final s = CadSnap.build(d);
+    expect(s.lineCount, 4);
+    // 선 위: (3333, 40) → (3333, 0)
+    expect(s.nearestOnLine(const Offset(3333, 40), 100), const Offset(3333, 0));
+    // 원호 위: 45도 방향
+    final a = s.nearestOnLine(const Offset(5000 + 750, 5000 + 750), 400)!;
+    expect(a.dx, closeTo(5000 + 1000 / math.sqrt2, 1e-6));
+    expect(a.dy, closeTo(5000 + 1000 / math.sqrt2, 1e-6));
+    // 원호 밖(3사분면)은 붙지 않음
+    expect(s.nearestOnLine(const Offset(5000 - 700, 5000 - 700), 100), isNull);
+    // 반원(아래로 볼록) 맨 아래: (1000, 7000)
+    final b = s.nearestOnLine(const Offset(1000, 6950), 200)!;
+    expect(b.dx, closeTo(1000, 1), reason: '$b');
+    expect(b.dy, closeTo(7000, 1), reason: '$b');
+    // 돌린 블록의 선
+    final c = s.nearestOnLine(const Offset(20030, 500), 100)!;
+    expect(c.dx, closeTo(20000, 1e-6));
+    expect(c.dy, closeTo(500, 1e-6));
+    // 직교: (3000, 5900)에서 세로로 내린 줄이 원호와 만나는 점은 없고, 가로 y=0 선과는 만난다
+    final h = s.axisHit(const Offset(3000, 3000), false, const Offset(3000, 30), 100)!;
+    expect(h, const Offset(3000, 0));
+    // 가로 줄 y=5500 이 원호와 만나는 점: x = 5000 + sqrt(1000²-500²)
+    final g = s.axisHit(const Offset(0, 5500), true, const Offset(5850, 5500), 100)!;
+    expect(g.dx, closeTo(5000 + math.sqrt(1000 * 1000 - 500 * 500), 1e-6));
   });
 
   test('치수 글자는 도면 단위(mm) 그대로', () {
