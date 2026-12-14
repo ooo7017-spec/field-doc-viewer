@@ -559,6 +559,10 @@ class CadRenderer {
   void _drawMText(ui.Canvas canvas, DwvMText t, ui.Color color, double ox, double oy) {
     if (!(t.height > 0) || !t.height.isFinite) return;
     var lines = cleanText(t.text).split('\n');
+    if (t.vertical) {
+      _drawMTextVertical(canvas, t, lines, color, ox, oy);
+      return;
+    }
     if (t.width > 0 && t.width.isFinite) {
       // 글상자 폭이 있으면 캐드처럼 폭에 맞춰 줄을 바꾼다 (좁은 칸의 세로 글자)
       double measure(String s) {
@@ -571,7 +575,7 @@ class CadRenderer {
     }
     final lh = t.height * 1.667 * t.lineSpacing;
     final total = t.height + (lines.length - 1) * lh;
-    final a = t.attachment.clamp(1, 9) - 1;
+    final a = t.anchor - 1;
     final col = a % 3, row = a ~/ 3;
     final double top = switch (row) { 1 => -total / 2, 2 => -total, _ => 0 };
     canvas.save();
@@ -587,6 +591,38 @@ class CadRenderer {
       final baseline = top + t.height + i * lh;
       canvas.drawParagraph(p, ui.Offset(x, baseline - p.alphabeticBaseline));
       p.dispose();
+    }
+    canvas.restore();
+  }
+
+  /// 세로 쓰기: 한 줄이 위→아래 한 칸, 줄은 오른쪽→왼쪽으로 이어진다.
+  void _drawMTextVertical(ui.Canvas canvas, DwvMText t, List<String> lines, ui.Color color, double ox, double oy) {
+    final cols = [for (final l in lines) l.runes.map(String.fromCharCode).toList()];
+    if (cols.every((c) => c.every((ch) => ch.trim().isEmpty))) return;
+    final cw = t.height / _capRatio; // 한 글자 폭(전각 기준)
+    final step = t.height * 1.4; // 위아래 글자 간격
+    final lh = t.height * 1.667 * t.lineSpacing; // 줄(세로줄) 간격
+    final maxLen = cols.fold<int>(0, (m, c) => math.max(m, c.length));
+    final totalH = t.height + (maxLen - 1) * step;
+    final totalW = cw + (cols.length - 1) * lh;
+    final a = t.anchor - 1;
+    final col = a % 3, row = a ~/ 3;
+    final double left = switch (col) { 1 => -totalW / 2, 2 => -totalW, _ => 0 };
+    final double top = switch (row) { 1 => -totalH / 2, 2 => -totalH, _ => 0 };
+    canvas.save();
+    canvas.translate(t.x - ox, t.y - oy);
+    canvas.rotate(t.rotation);
+    canvas.scale(1, -1);
+    for (var i = 0; i < cols.length; i++) {
+      final cx = left + totalW - cw / 2 - i * lh;
+      for (var j = 0; j < cols[i].length; j++) {
+        final ch = cols[i][j];
+        if (ch.trim().isEmpty) continue;
+        final p = _paragraph(ch, t.height, color);
+        final baseline = top + t.height + j * step;
+        canvas.drawParagraph(p, ui.Offset(cx - p.maxIntrinsicWidth / 2, baseline - p.alphabeticBaseline));
+        p.dispose();
+      }
     }
     canvas.restore();
   }

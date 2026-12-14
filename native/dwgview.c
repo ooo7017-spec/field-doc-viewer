@@ -929,9 +929,15 @@ do_entity (Ctx *x, Dwg_Object *obj)
             put_f64 (&x->b, e->rect_width);
             put_f64 (&x->b, atan2 (e->x_axis_dir.y, e->x_axis_dir.x));
             put_f64 (&x->b, ls > 0.2 && ls < 5 ? ls : 1.0);
-            put_u8 (&x->b, (uint8_t)(e->attachment >= 1 && e->attachment <= 9
-                                         ? e->attachment
-                                         : 1));
+            /* 세로 쓰기(위→아래) 여부를 맞춤 값의 0x80 비트로 보낸다 */
+            int vert = e->flow_dir == 3;
+            if (e->flow_dir == 5 && e->style && e->style->obj
+                && e->style->obj->fixedtype == DWG_TYPE_STYLE)
+              vert = e->style->obj->tio.object->tio.STYLE->is_vertical ? 1 : 0;
+            put_u8 (&x->b, (uint8_t)((e->attachment >= 1 && e->attachment <= 9
+                                          ? e->attachment
+                                          : 1)
+                                     | (vert ? 0x80 : 0)));
             put_str (&x->b, plain);
           }
         free (plain);
