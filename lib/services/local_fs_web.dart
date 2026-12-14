@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:js_interop';
 import 'dart:typed_data';
 
@@ -17,6 +18,10 @@ external JSPromise<JSArray<JSString>> _keys();
 class LocalFs {
   static const bool isWeb = true;
 
+  /// 아이폰·아이패드 사파리는 앱을 잠깐 내렸다 오면 브라우저 저장소가 대답 없이 멈출 때가 있다.
+  /// 그때 "내려받는 중"에서 영영 멈추지 않도록 일정 시간 넘으면 포기하고 메모리로만 쓴다.
+  static const _storeWait = Duration(seconds: 8);
+
   static final Map<String, Uint8List> _cache = {};
   static final Set<String> _all = {};
 
@@ -35,7 +40,7 @@ class LocalFs {
     if (c != null) return c;
     Uint8List? v;
     try {
-      v = (await _get(path.toJS).toDart)?.toDart;
+      v = (await _get(path.toJS).toDart.timeout(_storeWait))?.toDart;
     } catch (_) {}
     if (v == null) throw Exception('파일이 없어요: ${p.basename(path)}');
     _cache[path] = v;
@@ -47,7 +52,7 @@ class LocalFs {
     _cache[path] = b;
     _all.add(path);
     try {
-      await _put(path.toJS, b.toJS).toDart;
+      await _put(path.toJS, b.toJS).toDart.timeout(_storeWait);
     } catch (_) {
       // 저장 공간이 모자라도 이번 실행 동안은 메모리로 쓴다
     }
@@ -62,6 +67,22 @@ class LocalFs {
       await _del(path.toJS).toDart;
     } catch (_) {}
   }
+
+  static Future<int> length(String path) async {
+    if (!await exists(path)) return 0;
+    try {
+      return (await readBytes(path)).length;
+    } catch (_) {
+      return 0;
+    }
+  }
+
+  static Future<void> rename(String from, String to) async {
+    await writeBytes(to, await readBytes(from));
+    await delete(from);
+  }
+
+  static String get separator => '/';
 
   static Future<String?> findIgnoreCase(String path) async {
     if (await exists(path)) return path;

@@ -1,3 +1,6 @@
+import 'dart:convert';
+import 'dart:typed_data';
+
 import 'package:file_picker/file_picker.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:path/path.dart' as p;
@@ -6,15 +9,22 @@ import '../models/file_item.dart';
 import '../services/app_state.dart';
 import '../services/local_fs.dart';
 import '../services/nas_service.dart';
+import '../widgets/doc_pane.dart';
 import '../cad/dwg_reader.dart';
 import 'cad_viewer_screen.dart';
 import 'dwg_flow.dart';
+import 'excel_viewer_screen.dart';
+import 'hwp_viewer_screen.dart';
+import 'pptx_viewer_screen.dart';
 import 'text_viewer_screen.dart';
 import 'viewer_screen.dart';
 
 /// 파일을 여는 공통 흐름 (NAS 파일, 기기 파일, 최근 파일).
 class OpenHelper {
   static const _viewable = {DocKind.pdf, DocKind.image, DocKind.text};
+
+  /// 앱 안에서 바로 보는 형식인지 (도면 제외)
+  static bool _canView(String name) => _viewable.contains(kindOf(name)) || isExcelFile(name) || isHwpFile(name) || isDocxFile(name) || isPptxFile(name);
 
   /// 두 번 눌러 같은 파일을 동시에 받다가 깨지는 일을 막는다.
   static bool _busy = false;
@@ -64,7 +74,7 @@ class OpenHelper {
       if (pdf == null) return;
       target = pdf;
       notice = '도면의 PDF(${target.name})를 보여드려요.';
-    } else if (!_viewable.contains(entry.kind)) {
+    } else if (!_canView(entry.name)) {
       final base = p.basenameWithoutExtension(entry.name).toLowerCase();
       final pdf = siblings.where((e) =>
           !e.isDir &&
@@ -111,8 +121,7 @@ class OpenHelper {
   /// 다른 앱에서 받은 파일 열기 (이미 앱 폴더에 복사되어 있음)
   static Future<void> openIncoming(BuildContext context, String path) async {
     final name = p.basename(path);
-    final kind = kindOf(name);
-    if (!isCadFile(name) && !_viewable.contains(kind)) {
+    if (!isCadFile(name) && !_canView(name)) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$name 형식은 아직 열 수 없어요.')));
       return;
     }
@@ -120,7 +129,7 @@ class OpenHelper {
   }
 
   /// 기기 파일 고르기.
-  static const _deviceExts = ['pdf', 'dwg', 'jpg', 'jpeg', 'png', 'webp', 'txt', 'csv', 'log', 'md', 'ini', 'json', 'xml', 'lsp', 'scr'];
+  static const _deviceExts = ['pdf', 'dwg', 'dxf', 'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'heic', 'heif', 'tif', 'tiff', 'txt', 'csv', 'log', 'md', 'ini', 'json', 'xml', 'lsp', 'scr', 'xlsx', 'xlsm', 'hwp', 'hwpx', 'docx', 'pptx'];
 
   static Future<void> pickFromDevice(BuildContext context) async {
     // 웹(아이폰): 확장자 제한을 걸면 DWG가 회색으로 막히는 경우가 있어 모든 파일을 보여준다.
@@ -129,16 +138,25 @@ class OpenHelper {
         ? await FilePicker.pickFiles(type: FileType.any)
         : await FilePicker.pickFiles(type: FileType.custom, allowedExtensions: _deviceExts);
     if (picked.isEmpty || !context.mounted) return;
+    final files = <(String, Uint8List)>[for (final f in picked) (f.name, await f.xFile.readAsBytes())];
+    if (!context.mounted) return;
+    await openFiles(context, files);
+  }
+
+  /// 기기에서 고르거나 PC 브라우저 창에 끌어다 놓은 파일들을 연다.
+  /// 여러 개면 모두 같은 폴더에 넣어(도면 외부참조) 열 수 있는 것 중 하나를 고르게 한다.
+  static Future<void> openFiles(BuildContext context, List<(String, Uint8List)> files) async {
+    if (files.isEmpty) return;
     final dir = p.join(await LocalFs.appDir(), 'device_files');
     final saved = <String, String>{};
-    for (final f in picked) {
-      final local = p.join(dir, f.name);
-      await LocalFs.writeBytes(local, await f.xFile.readAsBytes());
-      saved[f.name] = local;
+    for (final (fileName, bytes) in files) {
+      final local = p.join(dir, fileName);
+      await LocalFs.writeBytes(local, bytes);
+      saved[fileName] = local;
     }
     if (!context.mounted) return;
-    var name = picked.first.name;
-    final openable = saved.keys.where((n) => isCadFile(n) || _viewable.contains(kindOf(n))).toList();
+    var name = files.first.$1;
+    final openable = saved.keys.where((n) => isCadFile(n) || _canView(n)).toList();
     if (openable.isEmpty) {
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text('$name 형식은 아직 열 수 없어요.')));
       return;
@@ -182,8 +200,7 @@ class OpenHelper {
   }) async {
     await AppState.instance.store.addRecent(d);
     if (!context.mounted) return;
-    await Navigator.of(context).push(MaterialPageRoute(
-      builder: (c) => isCadFile(d.displayName)
+    Widget page(BuildContext c) => isCadFile(d.displayName)
           ? CadViewerScreen(
               document: d,
               nas: AppState.instance.nas.value,
@@ -191,18 +208,47 @@ class OpenHelper {
             )
           : d.kind == DocKind.text
               ? TextViewerScreen(document: d)
-              : ViewerScreen(document: d, notice: notice),
-    ));
+              : isExcelFile(d.displayName)
+                  ? ExcelViewerScreen(document: d)
+                  : isHwpFile(d.displayName) || isDocxFile(d.displayName)
+                      ? HwpViewerScreen(document: d)
+                      : isPptxFile(d.displayName)
+                          ? PptxViewerScreen(document: d)
+                          : ViewerScreen(document: d, notice: notice);
+    // 넓은 화면(PC 브라우저): 오른쪽 보기 칸에 연다
+    if (DocPane.active) {
+      // 새로고침해도 이 파일을 다시 열어 주려고 기억
+      AppState.instance.store.setUiString('pane.doc', jsonEncode(d.toJson()));
+      DocPane.open(context, d.remotePath ?? d.localPath, page);
+      return;
+    }
+    await Navigator.of(context).push(MaterialPageRoute(builder: page));
   }
 
-  /// 앱 안 캐드 뷰어로 여는 파일 (DXF는 아직 PDF 흐름)
-  static bool isCadFile(String name) => p.extension(name).toLowerCase() == '.dwg';
+  /// 앱 안 캐드 뷰어로 여는 파일
+  static bool isCadFile(String name) => const {'.dwg', '.dxf'}.contains(p.extension(name).toLowerCase());
+
+  /// 앱 안 엑셀 보기로 여는 파일 (옛날 .xls는 아직 PDF 흐름)
+  /// 앱 안 한글 보기로 여는 파일
+  static bool isHwpFile(String name) => const {'.hwp', '.hwpx'}.contains(p.extension(name).toLowerCase());
+
+  /// 앱 안 워드 보기 (한글 보기 화면을 같이 쓴다). 옛날 .doc는 아직 안 됨
+  static bool isDocxFile(String name) => p.extension(name).toLowerCase() == '.docx';
+
+  /// 앱 안 파워포인트 보기. 옛날 .ppt는 아직 안 됨
+  static bool isPptxFile(String name) => p.extension(name).toLowerCase() == '.pptx';
+
+  static bool isExcelFile(String name) => const {'.xlsx', '.xlsm'}.contains(p.extension(name).toLowerCase());
 
   static Future<void> _explainUnsupported(BuildContext context, RemoteEntry e) {
     final label = kindLabel(e.kind);
     final msg = switch (e.kind) {
-      DocKind.hwp || DocKind.excel || DocKind.ppt =>
-        '$label 파일 직접 보기는 2단계에서 추가될 예정이에요.\n\n지금은 같은 폴더에 같은 이름의 PDF가 있으면 그걸 열어드려요.',
+      DocKind.excel =>
+        '옛날 엑셀 형식(.xls)은 아직 바로 볼 수 없어요. 엑셀에서 .xlsx로 저장하면 열려요.\n\n같은 폴더에 같은 이름의 PDF가 있으면 그걸 열어드려요.',
+      DocKind.word =>
+        '옛날 워드 형식(.doc)은 아직 바로 볼 수 없어요. 워드에서 .docx로 저장하면 열려요.\n\n같은 폴더에 같은 이름의 PDF가 있으면 그걸 열어드려요.',
+      DocKind.ppt =>
+        '옛날 파워포인트 형식(.ppt)은 아직 바로 볼 수 없어요. 파워포인트에서 .pptx로 저장하면 열려요.\n\n같은 폴더에 같은 이름의 PDF가 있으면 그걸 열어드려요.',
       _ => '이 형식은 아직 열 수 없어요.',
     };
     return showDialog(
@@ -216,12 +262,25 @@ class OpenHelper {
   }
 
   /// 진행률 대화상자를 띄우고 작업을 실행한다. 실패하면 이유를 보여주고 null.
+  ///
+  /// 대화상자는 맨 위(전체 화면) 층에 뜬다. 넓은 화면의 오른쪽 보기 칸(도면 → PDF로 보기)에서
+  /// 부르면 [context]의 가까운 Navigator는 보기 칸의 것이라, 그걸로 닫으면 대화상자 대신
+  /// 도면 화면이 닫혀 "내려받는 중"에서 멈춘다. 그래서 대화상자를 올린 맨 위 Navigator로 닫는다.
   static Future<T?> _withProgress<T>(
     BuildContext context,
     String title,
     Future<T> Function(void Function(int, int) progress) job,
   ) async {
     final value = ValueNotifier<double?>(null);
+    // showDialog가 대화상자를 올리는 바로 그 Navigator (맨 위 층)
+    final nav = Navigator.of(context, rootNavigator: true);
+    var open = true;
+    void closeDialog() {
+      if (!open) return;
+      open = false;
+      if (nav.mounted) nav.pop();
+    }
+
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -237,11 +296,11 @@ class OpenHelper {
       final r = await job((count, total) {
         if (total > 0) value.value = count / total;
       });
-      if (context.mounted) Navigator.of(context).pop();
+      closeDialog();
       return r;
     } catch (e) {
+      closeDialog();
       if (context.mounted) {
-        Navigator.of(context).pop();
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
       }
       return null;

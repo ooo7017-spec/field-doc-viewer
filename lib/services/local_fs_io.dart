@@ -23,6 +23,17 @@ class LocalFs {
 
   static Future<bool> exists(String path) => File(path).exists();
 
+  static Future<int> length(String path) async {
+    final f = File(path);
+    return await f.exists() ? f.length() : 0;
+  }
+
+  static Future<void> rename(String from, String to) async {
+    await File(from).rename(to);
+  }
+
+  static String get separator => Platform.pathSeparator;
+
   static Future<void> delete(String path) async {
     final f = File(path);
     if (await f.exists()) await f.delete();

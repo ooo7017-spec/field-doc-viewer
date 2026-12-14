@@ -4,15 +4,32 @@
   <base href="$FLUTTER_BASE_HREF">
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover">
-  <meta name="description" content="현장 문서: 도면(DWG)·PDF 보기, 메모, 사본 저장">
+  <meta name="description" content="EcoViewer: 도면(DWG)·PDF 보기, 메모, 사본 저장">
   <meta name="mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="default">
-  <meta name="apple-mobile-web-app-title" content="현장문서">
+  <meta name="apple-mobile-web-app-title" content="EcoViewer">
   <meta name="theme-color" content="#1F5FD1">
+  <!-- 카카오톡·문자 등 링크 공유 미리보기 (주소는 꼭 전체 주소로) -->
+  <meta property="og:type" content="website">
+  <meta property="og:site_name" content="EcoViewer">
+  <meta property="og:title" content="EcoViewer">
+  <meta property="og:description" content="도면·PDF·엑셀·한글 문서를 웹에서 바로 보기">
+  <meta property="og:url" content="https://ecoviewer.pages.dev/">
+  <meta property="og:image" content="https://ecoviewer.pages.dev/og-image.png?v=1">
+  <meta property="og:image:secure_url" content="https://ecoviewer.pages.dev/og-image.png?v=1">
+  <meta property="og:image:type" content="image/png">
+  <meta property="og:image:width" content="1200">
+  <meta property="og:image:height" content="630">
+  <meta property="og:image:alt" content="EcoViewer 로고">
+  <meta property="og:locale" content="ko_KR">
+  <meta name="twitter:card" content="summary_large_image">
+  <meta name="twitter:title" content="EcoViewer">
+  <meta name="twitter:description" content="도면·PDF·엑셀·한글 문서를 웹에서 바로 보기">
+  <meta name="twitter:image" content="https://ecoviewer.pages.dev/og-image.png?v=1">
   <link rel="apple-touch-icon" href="apple-touch-icon.png">
   <link rel="icon" type="image/png" href="favicon.png"/>
-  <title>현장 문서</title>
+  <title>EcoViewer</title>
   <link rel="manifest" href="manifest.json">
   <style>
     html, body { margin: 0; height: 100%; background: #F4F6F8; }
@@ -20,10 +37,11 @@
       font-family: -apple-system, system-ui, sans-serif; color: #3D4A57; gap: 16px; }
     #fdv-loading img { width: 72px; height: 72px; border-radius: 16px; }
   </style>
+  <script src="site.js"></script>
   <script src="fdv.js"></script>
 </head>
 <body>
-  <div id="fdv-loading"><img src="icons/Icon-192.png" alt=""><div>현장 문서 여는 중…</div></div>
+  <div id="fdv-loading"><img src="icons/Icon-192.png" alt=""><div>EcoViewer 여는 중…</div></div>
   <script src="flutter_bootstrap.js" async></script>
 </body>
 </html>

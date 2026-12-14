@@ -1,9 +1,12 @@
 import 'dart:convert';
-import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:dio/dio.dart';
+import 'package:flutter/foundation.dart' show kIsWeb;
+import 'package:http_parser/http_parser.dart' show parseHttpDate;
 import 'package:xml/xml.dart';
+
+import 'local_fs.dart';
 
 /// WebDAV 항목 하나.
 class DavEntry {
@@ -22,7 +25,8 @@ class DavEntry {
 /// 폴더·파일 이름에 한글, 공백, #, %, +, & 같은 글자가 있어도
 /// 경로를 조각마다 정확히 인코딩해서 보낸다.
 class WebDavClient {
-  WebDavClient({required String baseUrl, required String user, required String password})
+  /// [relay]: 웹 버전에서 같은 사이트의 NAS 중계(/dav/)를 거쳐 보낸다 (브라우저 CORS 제한 때문).
+  WebDavClient({required String baseUrl, required String user, required String password, this.relay = false})
       : _base = Uri.parse(baseUrl.endsWith('/') ? baseUrl.substring(0, baseUrl.length - 1) : baseUrl),
         _dio = Dio(BaseOptions(
           connectTimeout: const Duration(seconds: 15),
@@ -30,6 +34,7 @@ class WebDavClient {
           receiveTimeout: const Duration(minutes: 2),
           headers: {
             'Authorization': 'Basic ${base64Encode(utf8.encode('$user:$password'))}',
+            if (relay) 'X-Fdv-Target': baseUrl,
           },
           // 상태코드는 직접 확인
           validateStatus: (_) => true,
@@ -37,12 +42,14 @@ class WebDavClient {
 
   final Uri _base;
   final Dio _dio;
+  final bool relay;
 
   /// 사람이 읽는 경로('/프로젝트/A동 #1/도면.pdf')를 요청 주소로 바꾼다.
   Uri uriFor(String path) {
     final segments = path.split('/').where((s) => s.isNotEmpty).toList();
     final encoded = segments.map(Uri.encodeComponent).join('/');
     final trailing = path.endsWith('/') && segments.isNotEmpty ? '/' : '';
+    if (relay) return Uri.parse('${Uri.base.origin}/dav/$encoded$trailing');
     final basePath = _base.path;
     return Uri.parse('${_base.scheme}://${_base.authority}$basePath/$encoded$trailing');
   }
@@ -72,7 +79,10 @@ class WebDavClient {
   void _check(Response r, String what) {
     final code = r.statusCode ?? 0;
     if (code >= 200 && code < 300) return;
-    throw DavHttpException(code, what);
+    // 중계가 직접 거절한 경우(주소 오류 등) 그 이유를 보여준다
+    final body = r.data;
+    final detail = relay && (code == 400 || code == 502) && body is String && body.length < 300 ? body : null;
+    throw DavHttpException(code, what, detail);
   }
 
   /// 폴더 내용 (자기 자신은 빼고).
@@ -113,7 +123,7 @@ class WebDavClient {
       DateTime? modified;
       if (modText != null && modText.isNotEmpty) {
         try {
-          modified = HttpDate.parse(modText);
+          modified = parseHttpDate(modText);
         } catch (_) {}
       }
       final segs = path.split('/').where((s) => s.isNotEmpty).toList();
@@ -131,6 +141,7 @@ class WebDavClient {
 
   /// 파일을 내려받아 [savePath]에 저장. 끝까지 받은 경우에만 파일을 바꾼다.
   Future<void> download(String path, String savePath, {void Function(int, int)? onProgress}) async {
+    if (kIsWeb) return _downloadWeb(path, savePath, onProgress);
     final part = '$savePath.part';
     final r = await _dio.downloadUri(
       uriFor(path),
@@ -140,17 +151,32 @@ class WebDavClient {
     );
     if ((r.statusCode ?? 0) >= 300) {
       try {
-        await File(part).delete();
+        await LocalFs.delete(part);
       } catch (_) {}
       throw DavHttpException(r.statusCode ?? 0, path);
     }
     final expected = int.tryParse(r.headers.value('content-length') ?? '');
-    final got = await File(part).length();
+    final got = await LocalFs.length(part);
     if (expected != null && expected != got) {
-      await File(part).delete();
+      await LocalFs.delete(part);
       throw DavIncompleteException();
     }
-    await File(part).rename(savePath);
+    await LocalFs.rename(part, savePath);
+  }
+
+  /// 웹: 파일 경로로 바로 받을 수 없어 메모리로 받은 뒤 브라우저 저장소에 넣는다.
+  Future<void> _downloadWeb(String path, String savePath, void Function(int, int)? onProgress) async {
+    final r = await _dio.getUri<List<int>>(
+      uriFor(path),
+      options: Options(responseType: ResponseType.bytes),
+      onReceiveProgress: onProgress,
+    );
+    if ((r.statusCode ?? 0) >= 300) throw DavHttpException(r.statusCode ?? 0, path);
+    final data = r.data ?? const <int>[];
+    // 브라우저가 압축을 풀면 길이가 달라질 수 있어 "모자란" 경우만 실패로 본다
+    final expected = int.tryParse(r.headers.value('content-length') ?? '');
+    if (expected != null && data.length < expected) throw DavIncompleteException();
+    await LocalFs.writeBytes(savePath, data);
   }
 
   Future<void> put(String path, Uint8List bytes) async {
@@ -199,9 +225,12 @@ class WebDavClient {
 }
 
 class DavHttpException implements Exception {
-  DavHttpException(this.status, this.path);
+  DavHttpException(this.status, this.path, [this.detail]);
   final int status;
   final String path;
+
+  /// 웹 중계가 보낸 이유 (있으면)
+  final String? detail;
   @override
   String toString() => 'HTTP $status ($path)';
 }

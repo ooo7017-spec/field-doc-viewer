@@ -1,11 +1,11 @@
 {
-    "name": "현장 문서",
-    "short_name": "현장문서",
+    "name": "EcoViewer",
+    "short_name": "EcoViewer",
     "start_url": ".",
     "scope": ".",
     "display": "standalone",
     "background_color": "#F4F6F8",
-    "theme_color": "#1F5FD1",
+    "theme_color": "#185FA5",
     "description": "도면(DWG)·PDF 보기, 메모, 사본 저장",
     "prefer_related_applications": false,
     "icons": [

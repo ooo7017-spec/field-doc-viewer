@@ -1,0 +1,5 @@
+# Cloudflare Pages 설정 (웹 버전). 배포는 .github/workflows/web.yml
+name = "field-doc-viewer"
+pages_build_output_dir = "build/web"
+# 2024-09-02 이후 날짜라야 NAS 중계가 5006 같은 포트로 접속할 수 있다 (allow_custom_ports)
+compatibility_date = "2026-12-01"

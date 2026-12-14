@@ -5,6 +5,7 @@ import 'package:material_ui/material_ui.dart';
 
 import '../models/file_item.dart';
 import '../services/local_fs.dart';
+import '../widgets/share_button.dart';
 
 /// TXT 문서 보기. UTF-8과 한글 윈도우 형식(CP949/EUC-KR)을 모두 읽는다.
 class TextViewerScreen extends StatefulWidget {
@@ -42,6 +43,7 @@ class _TextViewerScreenState extends State<TextViewerScreen> {
       appBar: AppBar(
         title: Text(widget.document.displayName, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
+          ShareButton(document: widget.document),
           IconButton(
             tooltip: '글자 작게',
             onPressed: _fontSize > 10 ? () => setState(() => _fontSize -= 2) : null,

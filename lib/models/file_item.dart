@@ -1,7 +1,7 @@
 import 'package:path/path.dart' as p;
 
 /// 파일 종류 분류.
-enum DocKind { pdf, image, text, dwg, hwp, excel, ppt, other }
+enum DocKind { pdf, image, text, dwg, hwp, excel, ppt, word, other }
 
 DocKind kindOf(String name) {
   switch (p.extension(name).toLowerCase()) {
@@ -11,6 +11,12 @@ DocKind kindOf(String name) {
     case '.jpeg':
     case '.png':
     case '.webp':
+    case '.gif':
+    case '.bmp':
+    case '.heic':
+    case '.heif':
+    case '.tif':
+    case '.tiff':
       return DocKind.image;
     case '.txt':
     case '.csv':
@@ -34,6 +40,9 @@ DocKind kindOf(String name) {
     case '.ppt':
     case '.pptx':
       return DocKind.ppt;
+    case '.doc':
+    case '.docx':
+      return DocKind.word;
     default:
       return DocKind.other;
   }
@@ -47,6 +56,7 @@ String kindLabel(DocKind k) => switch (k) {
       DocKind.hwp => 'HWP',
       DocKind.excel => 'XLS',
       DocKind.ppt => 'PPT',
+      DocKind.word => 'DOC',
       DocKind.other => '기타',
     };
 

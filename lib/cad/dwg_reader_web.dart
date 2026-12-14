@@ -2,6 +2,7 @@ import 'dart:js_interop';
 
 import '../services/local_fs.dart';
 import 'dwg_read_exception.dart';
+import 'dxf_prep.dart';
 import 'dwv.dart';
 
 extension type _DwgResult._(JSObject _) implements JSObject {
@@ -18,7 +19,8 @@ class DwgReader {
   static bool get supported => true;
 
   static Future<DwvDrawing> read(String path) async {
-    final bytes = await LocalFs.readBytes(path);
+    final raw = await LocalFs.readBytes(path);
+    final bytes = prepareDxf(raw) ?? raw;
     final _DwgResult r;
     try {
       r = await _read(bytes.toJS).toDart;

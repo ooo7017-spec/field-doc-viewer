@@ -15,19 +15,22 @@ import '../services/web_share.dart';
 enum SaveDestination { sameNasFolder, nasMemoFolder, device }
 
 /// "메모 사본 저장" 시트. 저장에 성공하면 true.
-Future<bool?> showSaveCopySheet(BuildContext context, OpenedDocument doc, DocumentMemo memo) {
+/// [pdfBuilder]가 있으면 그걸로 PDF 사본을 만든다 (캐드 도면 메모).
+Future<bool?> showSaveCopySheet(BuildContext context, OpenedDocument doc, DocumentMemo? memo,
+    {Future<Uint8List> Function()? pdfBuilder}) {
   return showModalBottomSheet<bool>(
     context: context,
     isScrollControlled: true,
     showDragHandle: true,
-    builder: (_) => _SaveCopySheet(doc: doc, memo: memo),
+    builder: (_) => _SaveCopySheet(doc: doc, memo: memo, pdfBuilder: pdfBuilder),
   );
 }
 
 class _SaveCopySheet extends StatefulWidget {
-  const _SaveCopySheet({required this.doc, required this.memo});
+  const _SaveCopySheet({required this.doc, required this.memo, this.pdfBuilder});
   final OpenedDocument doc;
-  final DocumentMemo memo;
+  final DocumentMemo? memo;
+  final Future<Uint8List> Function()? pdfBuilder;
 
   @override
   State<_SaveCopySheet> createState() => _SaveCopySheetState();
@@ -42,7 +45,7 @@ class _SaveCopySheetState extends State<_SaveCopySheet> {
   /// 웹: 만들어 둔 사본. 공유 시트는 버튼을 누른 순간에만 열 수 있어 두 단계로 저장한다.
   (Uint8List, String)? _ready;
 
-  bool get _isPdf => widget.doc.kind == DocKind.pdf;
+  bool get _isPdf => widget.pdfBuilder != null || widget.doc.kind == DocKind.pdf;
   String get _ext => _isPdf ? '.pdf' : '.png';
 
   @override
@@ -76,9 +79,11 @@ class _SaveCopySheetState extends State<_SaveCopySheet> {
       _error = null;
     });
     try {
-      final bytes = _isPdf
-          ? await CopyExporter.pdfWithMemo(widget.doc.localPath, widget.memo)
-          : await CopyExporter.imageWithMemo(widget.doc.localPath, widget.memo);
+      final bytes = widget.pdfBuilder != null
+          ? await widget.pdfBuilder!()
+          : _isPdf
+              ? await CopyExporter.pdfWithMemo(widget.doc.localPath, widget.memo!)
+              : await CopyExporter.imageWithMemo(widget.doc.localPath, widget.memo!);
       final fileName = _fileName();
       final nas = AppState.instance.nas.value;
       String where;
