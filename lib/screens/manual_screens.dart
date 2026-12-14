@@ -394,15 +394,73 @@ class _ManualSectionScreenState extends State<ManualSectionScreen> {
     _scroll.jumpTo(0);
   }
 
-  String get _source => _m.sourceOf(_s);
+  void _insertText(String text) => Navigator.of(context).pop(ManualClip(text: text, ref: _m.refOf(_s)));
 
-  void _insertText(String text) => Navigator.of(context).pop(ManualClip(text: text, source: _source));
-
-  void _insertFigure(ManualFigure f) {
-    final desc = [f.label, if (f.table.isNotEmpty && !widget.allowImages) f.table].join('\n');
+  /// 그림 넣기: 그림과 함께 메모에 들어갈 글을 고른 뒤 넣는다.
+  Future<void> _insertFigure(ManualFigure f) async {
+    final selected = _selected;
+    final c = TextEditingController(text: _s.heading);
+    final choices = <(String, String)>[
+      if (_s.heading.isNotEmpty) ('절 제목', _s.heading),
+      if (f.caption.isNotEmpty) ('그림 설명', f.caption),
+      if (selected.isNotEmpty) ('고른 글', selected),
+      if (f.table.isNotEmpty) ('표 내용', f.table),
+    ];
+    final text = await showDialog<String>(
+      context: context,
+      builder: (ctx) => StatefulBuilder(
+        builder: (ctx, setState) => AlertDialog(
+          title: const Text('그림과 함께 넣을 글'),
+          content: SizedBox(
+            width: 480,
+            child: SingleChildScrollView(
+              child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+                if (widget.allowImages)
+                  ConstrainedBox(
+                    constraints: const BoxConstraints(maxHeight: 160),
+                    child: StoredImage(_m.figPath(f)),
+                  ),
+                const SizedBox(height: 10),
+                Wrap(spacing: 6, runSpacing: 4, children: [
+                  for (final (label, value) in choices)
+                    ActionChip(
+                      label: Text(label),
+                      onPressed: () => setState(() {
+                        final cur = c.text.trim();
+                        // 같은 글이 이미 있으면 그대로, 비어 있으면 바꿔 넣고, 아니면 아래에 붙임
+                        if (cur.contains(value)) return;
+                        c.text = cur.isEmpty ? value : '$cur\n$value';
+                      }),
+                    ),
+                  ActionChip(label: const Text('글 지우기'), onPressed: () => setState(c.clear)),
+                ]),
+                const SizedBox(height: 8),
+                TextField(
+                  controller: c,
+                  minLines: 2,
+                  maxLines: 6,
+                  decoration: const InputDecoration(
+                    border: OutlineInputBorder(),
+                    hintText: '비워 두면 그림만 들어가요',
+                  ),
+                ),
+                const SizedBox(height: 6),
+                Text('출처(${_m.info.name}(${_m.info.edition}) · ${f.page}쪽)는 메모 오른쪽 아래에 작게 붙어요.',
+                    style: const TextStyle(fontSize: 12, color: _muted)),
+              ]),
+            ),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('취소')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, c.text.trim()), child: const Text('넣기')),
+          ],
+        ),
+      ),
+    );
+    if (text == null || !mounted) return;
     Navigator.of(context).pop(ManualClip(
-      text: desc,
-      source: '${_m.info.label} ${_s.heading} · ${f.page}쪽'.replaceAll('  ', ' '),
+      text: text,
+      ref: _m.refOf(_s, page: f.page, pdfPage: f.pdfPage > 0 ? f.pdfPage : null),
       imagePath: widget.allowImages ? _m.figPath(f) : null,
     ));
   }
@@ -652,6 +710,73 @@ class _ManualManageScreenState extends State<ManualManageScreen> {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// 메모에 달린 해설서 출처를 눌렀을 때: 원문이 있으면 그 쪽, 없으면 그 절을 연다.
+Future<void> openManualRef(BuildContext context, ManualRef r) async {
+  final lib = ManualLibrary.instance;
+  final info = await lib.findForRef(r);
+  if (!context.mounted) return;
+  if (info == null) {
+    ScaffoldMessenger.of(context).showSnackBar(
+      SnackBar(content: Text('${r.name}(${r.edition}) 해설서가 이 기기에 없어요. 해설서 찾기 → 해설서 넣기에서 넣어 주세요.')),
+    );
+    return;
+  }
+  final lm = await lib.open(info);
+  if (!context.mounted) return;
+  if (info.hasPdf && info.edition == r.edition) {
+    await Navigator.of(context).push(MaterialPageRoute<void>(
+      builder: (_) => ViewerScreen(
+        document: OpenedDocument(localPath: lm.pdfPath, displayName: '${info.label}.pdf'),
+        initialPage: r.pdfPage,
+      ),
+    ));
+    return;
+  }
+  // 원문이 없는 가벼운판이거나 다른 판이면: 같은 절(번호·제목이 같은 것)을 찾아 보여줌
+  final sec = lm.sections.where((s) => s.heading == r.heading).firstOrNull ??
+      (r.section < lm.sections.length && info.edition == r.edition ? lm.sections[r.section] : null);
+  if (sec == null) {
+    ScaffoldMessenger.of(context)
+        .showSnackBar(SnackBar(content: Text('${info.label}에서 "${r.heading}" 을(를) 찾지 못했어요.')));
+    return;
+  }
+  await Navigator.of(context).push(MaterialPageRoute<void>(
+    builder: (_) => ManualSectionScreen(manual: lm, section: sec),
+  ));
+}
+
+/// 메모 오른쪽 아래에 작게 붙는 해설서 출처 (누르면 그 쪽 열기).
+class ManualRefLinks extends StatelessWidget {
+  const ManualRefLinks({super.key, required this.refs});
+
+  final List<ManualRef> refs;
+
+  @override
+  Widget build(BuildContext context) {
+    if (refs.isEmpty) return const SizedBox.shrink();
+    return Align(
+      alignment: Alignment.centerRight,
+      child: Wrap(alignment: WrapAlignment.end, spacing: 8, children: [
+        for (final r in refs)
+          InkWell(
+            onTap: () => openManualRef(context, r),
+            child: Padding(
+              padding: const EdgeInsets.symmetric(vertical: 2),
+              child: Text(
+                '※ ${r.label}',
+                style: const TextStyle(
+                  fontSize: 11.5,
+                  color: Color(0xFF3D5A80),
+                  decoration: TextDecoration.underline,
+                ),
+              ),
+            ),
+          ),
+      ]),
     );
   }
 }

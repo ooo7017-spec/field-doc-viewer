@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'manual.dart';
 import 'memo_shape.dart';
 
 /// 캐드 도면 위 메모 하나의 종류
@@ -21,6 +22,7 @@ class CadItem {
     this.fill,
     DateTime? created,
     this.images = const [],
+    this.refs = const [],
   }) : created = created ?? DateTime.now();
 
   /// 기기 간에 합칠 때 쓰는 고유 번호
@@ -48,6 +50,9 @@ class CadItem {
   /// 핀에 붙인 그림 (해설서에서 넣은 그림 등). 앱 폴더 안 파일 경로
   final List<String> images;
 
+  /// 해설서 출처 (핀 메모 오른쪽 아래, 누르면 그 쪽)
+  final List<ManualRef> refs;
+
   static final _rand = math.Random();
   static String newId() =>
       '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}${_rand.nextInt(1 << 30).toRadixString(36)}';
@@ -64,6 +69,7 @@ class CadItem {
         if (fill != null) 'f': fill!.toARGB32(),
         'd': created.toIso8601String(),
         if (images.isNotEmpty) 'im': images,
+        if (refs.isNotEmpty) 'rf': [for (final r in refs) r.toJson()],
       };
 
   static double _r(double v) => double.parse(v.toStringAsFixed(3));
@@ -82,6 +88,7 @@ class CadItem {
       fill: j['f'] == null ? null : Color(j['f'] as int),
       created: DateTime.tryParse(j['d'] as String? ?? ''),
       images: [for (final e in (j['im'] as List? ?? const [])) '$e'],
+      refs: ManualRef.listFrom(j['rf']),
     );
   }
 }

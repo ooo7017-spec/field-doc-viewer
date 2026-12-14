@@ -27,6 +27,16 @@ class LoadedManual {
 
   String sourceOf(ManualSection s) =>
       '${info.label}${s.heading.isEmpty ? '' : ' ${s.heading}'} · ${s.page}쪽';
+
+  ManualRef refOf(ManualSection s, {int? page, int? pdfPage}) => ManualRef(
+        id: info.id,
+        edition: info.edition,
+        name: info.name,
+        section: s.index,
+        heading: s.heading,
+        page: page ?? s.page,
+        pdfPage: pdfPage ?? s.pdfPage,
+      );
 }
 
 /// 기기에 넣어 둔 해설서들. 해설서마다 여러 판을 둘 수 있고, 그중 하나를 "쓰는 판"으로 고른다.
@@ -116,6 +126,18 @@ class ManualLibrary {
     // 고른 적이 없으면 가장 최근 판
     final eds = _installed.where((x) => x.id == m.id).map((x) => x.edition).toList()..sort();
     return eds.isNotEmpty && eds.last == m.edition;
+  }
+
+  /// 출처가 가리키는 판 (없으면 같은 해설서의 보는 판, 그것도 없으면 null)
+  Future<ManualInfo?> findForRef(ManualRef r) async {
+    final all = await installed();
+    for (final m in all) {
+      if (m.id == r.id && m.edition == r.edition) return m;
+    }
+    for (final m in await activeManuals()) {
+      if (m.id == r.id) return m;
+    }
+    return null;
   }
 
   Future<void> setActive(ManualInfo m) async {

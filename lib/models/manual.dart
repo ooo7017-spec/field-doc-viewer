@@ -113,6 +113,7 @@ class ManualFigure {
     required this.kind,
     required this.file,
     required this.page,
+    this.pdfPage = 0,
     required this.caption,
     required this.text,
     required this.table,
@@ -129,6 +130,9 @@ class ManualFigure {
   /// 묶음 안 경로 (img/…)
   final String file;
   final int page;
+
+  /// PDF 쪽 (1부터)
+  final int pdfPage;
   final String caption;
 
   /// 그림 안 글자 (검색용)
@@ -146,6 +150,7 @@ class ManualFigure {
         kind: j['kind'] as String? ?? 'figure',
         file: j['file'] as String,
         page: (j['page'] as num?)?.toInt() ?? 0,
+        pdfPage: (j['pdfPage'] as num?)?.toInt() ?? 0,
         caption: j['caption'] as String? ?? '',
         text: j['text'] as String? ?? '',
         table: j['table'] as String? ?? '',
@@ -155,21 +160,62 @@ class ManualFigure {
       );
 }
 
+/// 메모에 남기는 해설서 출처. 누르면 그 해설서의 그 쪽을 연다.
+class ManualRef {
+  ManualRef({
+    required this.id,
+    required this.edition,
+    required this.name,
+    required this.section,
+    required this.heading,
+    required this.page,
+    required this.pdfPage,
+  });
+
+  final String id, edition, name;
+
+  /// 절 번호(목록 안 순서)와 제목
+  final int section;
+  final String heading;
+
+  /// 원문 쪽, PDF 쪽
+  final int page, pdfPage;
+
+  /// 짧은 표시 (예: BF 인증 해설서(2019) · 45쪽)
+  String get label => '$name($edition) · $page쪽';
+
+  Map<String, dynamic> toJson() =>
+      {'id': id, 'e': edition, 'n': name, 's': section, 'h': heading, 'p': page, 'pp': pdfPage};
+
+  factory ManualRef.fromJson(Map<String, dynamic> j) => ManualRef(
+        id: j['id'] as String? ?? '',
+        edition: j['e'] as String? ?? '',
+        name: j['n'] as String? ?? '',
+        section: (j['s'] as num?)?.toInt() ?? 0,
+        heading: j['h'] as String? ?? '',
+        page: (j['p'] as num?)?.toInt() ?? 0,
+        pdfPage: (j['pp'] as num?)?.toInt() ?? 1,
+      );
+
+  static List<ManualRef> listFrom(Object? j) =>
+      [for (final e in (j as List? ?? const [])) ManualRef.fromJson(e as Map<String, dynamic>)];
+}
+
 /// 메모에 넣을 해설서 조각 (글 또는 그림 + 출처).
 class ManualClip {
-  ManualClip({required this.text, required this.source, this.imagePath});
+  ManualClip({required this.text, required this.ref, this.imagePath});
 
-  /// 넣을 글 (그림만 넣을 때는 그림 설명)
+  /// 메모에 들어갈 글 (사용자가 고른 글. 비어 있을 수 있음)
   final String text;
 
-  /// 출처 (예: 에너지절약설계기준 해설서(2024) 제6조 · 12쪽)
-  final String source;
+  /// 출처
+  final ManualRef ref;
 
   /// 그림 파일 (기기 안 전체 경로). 글만 넣을 때는 null
   final String? imagePath;
 
-  /// 메모에 들어갈 글: 본문 + 출처 한 줄
-  String get memoText => text.trim().isEmpty ? '[$source]' : '${text.trim()}\n— $source';
+  /// 출처를 따로 달 수 없는 곳(글자 메모)에 넣을 글: 본문 + 출처 한 줄
+  String get textWithSource => text.trim().isEmpty ? '[${ref.label}]' : '${text.trim()}\n— ${ref.label}';
 }
 
 /// 검색 결과 한 줄.

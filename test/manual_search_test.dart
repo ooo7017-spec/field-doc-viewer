@@ -1,3 +1,6 @@
+import 'dart:ui';
+
+import 'package:field_doc_viewer/models/annotation.dart';
 import 'package:field_doc_viewer/models/manual.dart';
 import 'package:field_doc_viewer/services/manual_library.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -34,10 +37,26 @@ void main() {
     expect(hits.single.snippet, contains('KS 인증제품'));
     final src = lm.sourceOf(hits.single.section);
     expect(src, '에너지절약설계기준 해설서 (2025) 제8조 기계부문의 의무사항 · 2쪽');
-    expect(ManualClip(text: '본문', source: src).memoText, '본문\n— $src');
+    final ref = lm.refOf(hits.single.section);
+    expect(ref.label, '에너지절약설계기준 해설서(2025) · 2쪽');
+    expect(ManualClip(text: '본문', ref: ref).textWithSource, '본문\n— ${ref.label}');
   });
 
   test('그림 표시는 순수 글에서 빠짐', () {
     expect(lm.sections.first.plainText, isNot(contains('⟦')));
+  });
+
+  test('핀 메모에 그림·출처가 저장되고 다시 읽힘 (예전 메모도 읽힘)', () {
+    final ref = lm.refOf(lm.sections[0], page: 45, pdfPage: 47);
+    final pin = PinNote(
+        number: 1, position: const Offset(0.1, 0.2), text: '1.1.1 보도에서 주출입구까지 접근', color: const Color(0xFFFF0000),
+        images: ['memo_images/a.png'], refs: [ref]);
+    final back = PinNote.fromJson(pin.toJson());
+    expect(back.images, ['memo_images/a.png']);
+    expect(back.refs.single.pdfPage, 47);
+    expect(back.refs.single.label, '에너지절약설계기준 해설서(2025) · 45쪽');
+    final old = PinNote.fromJson({'n': 1, 'o': [0.1, 0.2], 't': '예전', 'c': 0xFFFF0000});
+    expect(old.refs, isEmpty);
+    expect(old.images, isEmpty);
   });
 }

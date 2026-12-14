@@ -220,7 +220,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
       final text = r.text;
       // 흰색·아주 밝은 색 핀은 도면에서 안 보이므로 빨강으로
       final pinColor = _color.computeLuminance() > 0.7 ? penColors.first : _color;
-      final pin = _memo.addPin(pageIndex, pos, text.trim(), pinColor, images: r.images);
+      final pin = _memo.addPin(pageIndex, pos, text.trim(), pinColor, images: r.images, refs: r.refs);
       _changed();
       _flash(pin.number);
     } else {
@@ -372,11 +372,9 @@ class _ViewerScreenState extends State<ViewerScreen> {
     switch (action) {
       case PinAction.edit:
         final r = await askMemoContent(context,
-            title: '위치 메모 ${pin.number} 수정', initial: pin.text, initialImages: pin.images);
-        if (r != null &&
-            (r.text.trim().isNotEmpty || r.images.isNotEmpty) &&
-            (r.text.trim() != pin.text || r.images.join('|') != pin.images.join('|'))) {
-          _memo.editPin(pin, r.text.trim(), images: r.images);
+            title: '위치 메모 ${pin.number} 수정', initial: pin.text, initialImages: pin.images, initialRefs: pin.refs);
+        if (r != null && (r.text.trim().isNotEmpty || r.images.isNotEmpty)) {
+          _memo.editPin(pin, r.text.trim(), images: r.images, refs: r.refs);
           _changed();
         }
       case PinAction.delete:

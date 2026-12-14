@@ -21,6 +21,7 @@ import '../services/nas_service.dart';
 import '../widgets/cad_memo_painter.dart';
 import '../widgets/color_palette.dart';
 import '../widgets/memo_images.dart';
+import 'manual_screens.dart' show ManualRefLinks;
 import '../widgets/pin_widgets.dart' show askMemoText, askMemoContent;
 import '../widgets/save_copy_sheet.dart';
 import '../widgets/shape_options.dart';
@@ -897,7 +898,8 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
             color: _color,
             text: r.text.trim(),
             number: _memo.nextPinNumber,
-            images: r.images));
+            images: r.images,
+            refs: r.refs));
         _changed();
       case _Tool.text:
         final w = _x.toWorld(p);
@@ -1001,6 +1003,10 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
                 const SizedBox(height: 8),
                 MemoImageStrip(images: pin.images, height: 110),
               ],
+              if (pin.refs.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                ManualRefLinks(refs: pin.refs),
+              ],
             ]),
           ),
         ),
@@ -1017,7 +1023,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
       _memo.remove(pin);
       _changed();
     } else if (act == 'edit') {
-      final r = await askMemoContent(context, title: '위치 메모 ${pin.number}', initial: pin.text, initialImages: pin.images);
+      final r = await askMemoContent(context, title: '위치 메모 ${pin.number}', initial: pin.text, initialImages: pin.images, initialRefs: pin.refs);
       if (r == null || (r.text.trim().isEmpty && r.images.isEmpty) || !mounted) return;
       final t = r.text;
       _pushUndo();
@@ -1030,7 +1036,8 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
           color: pin.color,
           text: t.trim(),
           number: pin.number,
-          images: r.images));
+          images: r.images,
+          refs: r.refs));
       _changed();
     }
   }

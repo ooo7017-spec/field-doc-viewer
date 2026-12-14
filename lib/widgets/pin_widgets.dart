@@ -142,6 +142,10 @@ Future<PinAction?> showPinNote(BuildContext context, PinNote pin, int pageIndex,
                 const SizedBox(height: 8),
                 MemoImageStrip(images: pin.images, height: 110),
               ],
+              if (pin.refs.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                ManualRefLinks(refs: pin.refs),
+              ],
               const SizedBox(height: 8),
               if (editable)
                 Row(mainAxisAlignment: MainAxisAlignment.end, children: [
@@ -174,9 +178,12 @@ Future<String?> askMemoText(BuildContext context, {String title = '메모', Stri
 
 /// 메모 입력 결과: 글 + 붙인 그림(앱 폴더 기준 경로).
 class MemoContent {
-  MemoContent(this.text, this.images);
+  MemoContent(this.text, this.images, [this.refs = const []]);
   final String text;
   final List<String> images;
+
+  /// 해설서 출처 (핀 메모만)
+  final List<ManualRef> refs;
 }
 
 /// 메모 글 입력 창. "해설서에서 찾기"로 해설서 글·그림을 넣을 수 있다.
@@ -186,10 +193,12 @@ Future<MemoContent?> askMemoContent(
   String title = '메모',
   String initial = '',
   List<String> initialImages = const [],
+  List<ManualRef> initialRefs = const [],
   bool allowImages = true,
 }) {
   final c = TextEditingController(text: initial);
   final images = [...initialImages];
+  final refs = [...initialRefs];
   return showDialog<MemoContent>(
     context: context,
     builder: (ctx) => StatefulBuilder(
@@ -206,11 +215,15 @@ Future<MemoContent?> askMemoContent(
             } catch (_) {}
           }
           setState(() {
-            final add = clip.memoText;
+            // 핀 메모: 고른 글만 넣고 출처는 따로(오른쪽 아래). 글자 메모: 글 끝에 출처 한 줄
+            final add = allowImages ? clip.text.trim() : clip.textWithSource;
             final cur = c.text.trimRight();
-            c.text = cur.isEmpty ? add : '$cur\n\n$add';
+            if (add.isNotEmpty) c.text = cur.isEmpty ? add : '$cur\n\n$add';
             c.selection = TextSelection.collapsed(offset: c.text.length);
             if (img != null && !images.contains(img)) images.add(img);
+            if (allowImages && !refs.any((r) => r.id == clip.ref.id && r.edition == clip.ref.edition && r.page == clip.ref.page)) {
+              refs.add(clip.ref);
+            }
           });
         }
 
@@ -230,6 +243,20 @@ Future<MemoContent?> askMemoContent(
                 const SizedBox(height: 8),
                 MemoImageStrip(images: images, onRemove: (p) => setState(() => images.remove(p))),
               ],
+              for (final r in [...refs])
+                Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                  Flexible(
+                    child: Text('※ ${r.label}',
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF3D5A80)), overflow: TextOverflow.ellipsis),
+                  ),
+                  IconButton(
+                    tooltip: '출처 빼기',
+                    visualDensity: VisualDensity.compact,
+                    iconSize: 16,
+                    onPressed: () => setState(() => refs.remove(r)),
+                    icon: const Icon(Icons.close),
+                  ),
+                ]),
               const SizedBox(height: 4),
               Align(
                 alignment: Alignment.centerLeft,
@@ -243,7 +270,7 @@ Future<MemoContent?> askMemoContent(
           ),
           actions: [
             TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('취소')),
-            FilledButton(onPressed: () => Navigator.pop(ctx, MemoContent(c.text, images)), child: const Text('확인')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, MemoContent(c.text, images, refs)), child: const Text('확인')),
           ],
         );
       },
