@@ -262,12 +262,25 @@ class OpenHelper {
   }
 
   /// 진행률 대화상자를 띄우고 작업을 실행한다. 실패하면 이유를 보여주고 null.
+  ///
+  /// 대화상자는 맨 위(전체 화면) 층에 뜬다. 넓은 화면의 오른쪽 보기 칸(도면 → PDF로 보기)에서
+  /// 부르면 [context]의 가까운 Navigator는 보기 칸의 것이라, 그걸로 닫으면 대화상자 대신
+  /// 도면 화면이 닫혀 "내려받는 중"에서 멈춘다. 그래서 대화상자를 올린 맨 위 Navigator로 닫는다.
   static Future<T?> _withProgress<T>(
     BuildContext context,
     String title,
     Future<T> Function(void Function(int, int) progress) job,
   ) async {
     final value = ValueNotifier<double?>(null);
+    // showDialog가 대화상자를 올리는 바로 그 Navigator (맨 위 층)
+    final nav = Navigator.of(context, rootNavigator: true);
+    var open = true;
+    void closeDialog() {
+      if (!open) return;
+      open = false;
+      if (nav.mounted) nav.pop();
+    }
+
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -283,11 +296,11 @@ class OpenHelper {
       final r = await job((count, total) {
         if (total > 0) value.value = count / total;
       });
-      if (context.mounted) Navigator.of(context).pop();
+      closeDialog();
       return r;
     } catch (e) {
+      closeDialog();
       if (context.mounted) {
-        Navigator.of(context).pop();
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
       }
       return null;
