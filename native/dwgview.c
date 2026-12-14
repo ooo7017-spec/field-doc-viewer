@@ -37,7 +37,132 @@
 #include "bits.h"
 #include "geom.h"
 
-char *mtext_plaintext (const char *src); /* programs/escape.c */
+/* MTEXT 서식 코드를 지우고 글자만 남긴다. 줄바꿈(\P)은 '\n', \U+XXXX·\M+nXXXX는 그대로 둔다(앱에서 바꿈).
+   libredwg의 mtext_plaintext는 중괄호 묶음 { }과 소문자 \f(글꼴) 코드를 남겨서
+   "{\f굴림|b0|i0|c129|p50;외벽}" 같은 글자가 그대로 보였다. */
+static char *
+fdv_mtext_plain (const char *src)
+{
+  size_t n = strlen (src);
+  char *dest = (char *)malloc (n + 1), *d = dest;
+  const char *s = src;
+  if (!dest)
+    return NULL;
+  while (*s)
+    {
+      if (*s == '{' || *s == '}')
+        {
+          s++;
+          continue;
+        }
+      if (*s != '\\' || !s[1])
+        {
+          *d++ = *s++;
+          continue;
+        }
+      s++;
+      switch (*s)
+        {
+        case 'P':
+        case 'N': /* 줄바꿈, 새 단 */
+          *d++ = '\n';
+          s++;
+          break;
+        case '~':
+          *d++ = ' ';
+          s++;
+          break;
+        case '\\':
+        case '{':
+        case '}':
+          *d++ = *s++;
+          break;
+        case 'U':
+        case 'M':
+          /* \U+XXXX, \M+nXXXX 는 그대로 (앱이 글자로 바꿈) */
+          *d++ = '\\';
+          *d++ = *s++;
+          break;
+        case 'L':
+        case 'l':
+        case 'O':
+        case 'o':
+        case 'K':
+        case 'k':
+          s++; /* 밑줄·윗줄·취소선 켜고 끄기 */
+          break;
+        case 'S':
+          /* 분수·위아래 글자: \S1/2; \S1#2; → 1/2, \S2^; (윗첨자만) → ² */
+          {
+            char top[64], bot[64];
+            int nt = 0, nb = 0, sep = 0;
+            s++;
+            while (*s && *s != ';')
+              {
+                char ch = *s;
+                if (!sep && (ch == '^' || ch == '#' || ch == '/'))
+                  sep = ch;
+                else
+                  {
+                    if (ch == '\\' && s[1])
+                      ch = *++s;
+                    if (!sep && nt < 63)
+                      top[nt++] = ch;
+                    else if (sep && nb < 63)
+                      bot[nb++] = ch;
+                  }
+                s++;
+              }
+            if (*s)
+              s++;
+            top[nt] = 0;
+            bot[nb] = 0;
+            if (sep == '^' && nb == 0 && (strcmp (top, "2") == 0 || strcmp (top, "3") == 0))
+              {
+                /* ² (C2 B2), ³ (C2 B3) */
+                *d++ = (char)0xC2;
+                *d++ = (char)(top[0] == '2' ? 0xB2 : 0xB3);
+              }
+            else
+              {
+                memcpy (d, top, nt);
+                d += nt;
+                if (nt && nb)
+                  *d++ = '/';
+                memcpy (d, bot, nb);
+                d += nb;
+              }
+          }
+          break;
+        case 'A':
+        case 'C':
+        case 'c':
+        case 'H':
+        case 'h':
+        case 'Q':
+        case 'q':
+        case 'T':
+        case 't':
+        case 'W':
+        case 'w':
+        case 'F':
+        case 'f':
+        case 'p':
+          /* 글꼴·높이·색·기울기·자간·폭·문단: ; 까지 건너뜀 */
+          while (*s && *s != ';')
+            s++;
+          if (*s)
+            s++;
+          break;
+        default:
+          /* 모르는 코드는 글자만 남긴다 */
+          *d++ = *s++;
+          break;
+        }
+    }
+  *d = 0;
+  return dest;
+}
 
 #if defined(_WIN32)
 #  define DV_EXPORT __declspec (dllexport)
@@ -791,7 +916,7 @@ do_entity (Ctx *x, Dwg_Object *obj)
         u8 = bit_T_to_utf8 (e->text);
         if (!u8)
           break;
-        plain = mtext_plaintext (u8);
+        plain = fdv_mtext_plain (u8);
         bit_free_T_utf8 (u8, e->text);
         if (!plain)
           break;
