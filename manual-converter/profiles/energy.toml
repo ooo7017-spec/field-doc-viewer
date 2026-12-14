@@ -1,31 +1,50 @@
-# 건축물의 에너지절약설계기준 해설서
-# 이 파일만 고치면 같은 변환기로 다른 판(버전)도 변환된다.
+# 건축물의 에너지절약설계기준 해설서 (파일 이름 앞머리: EPI,ZEB_)
 # 새 판이 나오면: 이 파일을 그대로 쓰고 --edition 만 바꿔서 변환 → 앱에서 판을 골라 봄.
-# 모양이 크게 바뀐 판이면 이 파일을 energy_2025.toml 처럼 복사해서 고친다.
+# 모양이 크게 바뀐 판이면 이 파일을 energy_2026.toml 처럼 복사해서 고친다.
+# 구성: Ⅰ 기준 전문 / Ⅱ 부문별 해설 / Ⅲ 에너지성능지표 / Ⅳ 열교 매뉴얼 / 자료1~5
 
 id = "energy"
 name = "에너지절약설계기준 해설서"
 publisher = "국토교통부 · 한국에너지공단"
-
-# 표지·목차 등 앞쪽 쪽 수 (원문 쪽 번호 = PDF 쪽 - page_offset). 실제 PDF 보고 맞춤
 page_offset = 0
 skip_pages = ""
+# 쪽 오른쪽 끝에 세로로 찍힌 "건축물의에너지절약설계기준전문 Ⅱ …" 글자
+margin_right = 0.05
+drop_patterns = ['^\s*-?\s*\d{1,4}\s*-?\s*$', '^\s*\d{1,4}\s*/\s*\d{1,4}\s*$', '^건축물의 에너지절약설계기준 해설서$']
 
-# 장 > 절 > 조 > 해설
+# 1단계: 큰 묶음 (기준 전문, 부문별 해설, 열교 매뉴얼, 자료)
 [[headings]]
 level = 1
+pattern = '(?P<title>건축물의 에너지절약설계기준)$'
+min_size = 1.3
+
+[[headings]]
+level = 1
+pattern = '(?P<no>\d)\.\s*(?P<title>건축물의 에너지절약설계기준 해설\s*\(.+\))'
+max_len = 50
+
+[[headings]]
+level = 1
+pattern = '(?P<no>[ⅠⅡⅢⅣⅤ]\s*-\s*\d+)\.\s*(?P<title>.+)'
+max_len = 60
+min_size = 1.1
+
+[[headings]]
+level = 1
+pattern = '(?P<no>자료\s*\d+)\.\s*(?P<title>.+)'
+max_len = 70
+min_size = 1.1
+
+# 2단계: 장·절
+[[headings]]
+level = 2
 pattern = '(?P<no>제\s*\d+\s*장)\s*(?P<title>.*)'
 max_len = 40
 
-[[headings]]
-level = 2
-pattern = '(?P<no>제\s*\d+\s*절)\s*(?P<title>.*)'
-max_len = 40
-
+# 3단계: 조 (조문 첫 줄이 길어도 조로 잡고, 뒤 글은 본문으로)
 [[headings]]
 level = 3
-# "제2조(건축물의 열손실방지 등) ① …" 처럼 조문 첫 줄이 길어도 조로 잡음
-pattern = '(?P<no>제\s*\d+\s*조(?:의\s*\d+)?)\s*(?P<title>[(（][^)）]*[)）]).*'
+pattern = '(?P<no>제\s*\d+\s*조(?:의\s*\d+)?)\s*(?P<title>[(（][^)）]*[)）])(?P<rest>.*)'
 max_len = 400
 
 [[headings]]
@@ -37,3 +56,9 @@ max_len = 60
 level = 3
 pattern = '(?P<no>\[?별지\s*(?:제\s*)?\d+\s*호\s*서식\]?)\s*(?P<title>.*)'
 max_len = 60
+
+# 4단계: 호 ("10. 건축부문" 처럼 짧은 줄만)
+[[headings]]
+level = 4
+pattern = '(?P<no>\d{1,2})\.\s+(?P<title>[가-힣·ㆍ ]{2,20})$'
+max_len = 25

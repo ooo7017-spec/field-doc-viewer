@@ -54,6 +54,8 @@ DEFAULT_PROFILE = {
     "auto_skip_toc": True,
     # 제목을 찾지 않을 쪽 (요약표처럼 제목 번호가 잔뜩 나오는 쪽). 글은 앞 절에 붙음
     "no_heading_pages": "",
+    # 제목(장·항목)이 테두리 상자나 표 안에 찍혀 있는 해설서면 true (G-SEED)
+    "headings_in_boxes": False,
     # 위·아래 몇 %를 머리말·꼬리말 후보로 볼지
     "margin_top": 0.07,
     "margin_bottom": 0.07,
@@ -81,7 +83,7 @@ DEFAULT_PROFILE = {
         {"level": 1, "pattern": r"(?P<no>제\s*\d+\s*편)\s*(?P<title>.*)"},
         {"level": 2, "pattern": r"(?P<no>제\s*\d+\s*장)\s*(?P<title>.*)"},
         {"level": 3, "pattern": r"(?P<no>제\s*\d+\s*절)\s*(?P<title>.*)"},
-        {"level": 4, "pattern": r"(?P<no>제\s*\d+\s*조(?:의\s*\d+)?)\s*(?P<title>[(（][^)）]*[)）])?.*", "max_len": 200},
+        {"level": 4, "pattern": r"(?P<no>제\s*\d+\s*조(?:의\s*\d+)?)\s*(?P<title>[(（][^)）]*[)）])?(?P<rest>.*)", "max_len": 200},
     ],
 }
 
@@ -353,12 +355,28 @@ class Converter:
             page = doc[pno]
             # 그림 설명(캡션) 찾기, 그림 안 글자 모으기
             used: set[int] = set()
+            keep_figs = []
             for f in figs:
                 inside = [i for i, l in enumerate(lines)
                           if f.kind != "page" and pymupdf.Rect(l.x0, l.y0, l.x0 + 1, l.y1).intersects(f.bbox + (-1, -1, 1, 1))]
+                # 제목 줄은 그림(제목 띠·테두리 상자) 안에 있어도 제목으로 씀
+                can_head = not outline and pno + 1 not in no_head
+                photo = any(pymupdf.Rect(x["bbox"]).intersects(f.bbox) for x in page.get_image_info())
+                if can_head and self.prof.get("headings_in_boxes"):
+                    # 제목이 상자·표 안에 찍힌 해설서: 상자 안 제목 줄은 제목으로 쓰고, 제목만 든 상자는 버림
+                    heads = {i for i in inside if self._match_heading(lines[i], body)}
+                    if heads:
+                        inside = [i for i in inside if i not in heads]
+                        if not inside and not photo:
+                            continue
+                elif f.kind in ("figure", "table") and inside and can_head and not photo \
+                        and all(self._match_heading(lines[i], body) for i in inside):
+                    continue  # 제목만 든 장식 상자(제목 띠)는 그림으로 남기지 않고, 그 줄은 제목으로 씀
                 f.text = " ".join(lines[i].text for i in inside)
                 used.update(inside)
                 f.caption = self._find_caption(lines, f, used)
+                keep_figs.append(f)
+            figs = keep_figs
             # 흐름: 줄과 그림을 위→아래 순서로
             events: list[tuple[float, int, object]] = []
             for i, l in enumerate(lines):
@@ -421,7 +439,7 @@ class Converter:
         if len(lines) < 6:
             return False
         n = sum(1 for l in lines if any(h.regex.match(l.text) and len(l.text) <= h.max_len for h in self.headings))
-        return n >= 6 and n >= len(lines) * 0.5
+        return n >= 4 and n >= len(lines) * 0.5
 
     def _strip_running(self, pages_lines: dict[int, list[Line]]):
         """머리말·꼬리말: 위·아래 여백에서 여러 쪽에 되풀이되는 줄, 쪽 번호."""
@@ -446,10 +464,10 @@ class Converter:
                 if len(l.text) < 40 and ((ml and l.x0 < w * ml) or (mr and l.x0 > w * (1 - mr))):
                     continue
                 in_margin = l.y1 < h * self.prof["margin_top"] or l.y0 > h * (1 - self.prof["margin_bottom"])
-                if in_margin and (key(l.text) in repeat or any(d.match(l.text) for d in self.drop)):
+                if in_margin and key(l.text) in repeat:
                     continue
-                if any(d.match(l.text) for d in self.drop) and len(l.text) < 12:
-                    continue
+                if any(d.match(l.text) for d in self.drop):
+                    continue  # 설정의 버릴 줄 (어디에 있든)
                 keep.append(l)
             pages_lines[pno] = keep
 
@@ -485,7 +503,8 @@ class Converter:
                 no = _norm_space(gd.get("no") or "")
                 if gd.get("title") is not None and "title" in h.regex.groupindex:
                     title = _norm_space(gd["title"]).strip("()（）") if gd["title"].startswith(("(", "（")) else _norm_space(gd["title"])
-                    rest = _norm_space(t[m.end("title"):]) if m.end("title") < len(t) else ""
+                    # 제목 뒤 글은 (?P<rest>…) 로 잡은 것만 본문으로 (예: 조문 첫 줄)
+                    rest = _norm_space(gd.get("rest") or "")
                 else:
                     title, rest = _norm_space(t[m.end("no"):] if gd.get("no") else t), ""
                 if rest and len(title) > 60:
