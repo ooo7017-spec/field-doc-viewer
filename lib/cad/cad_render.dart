@@ -591,6 +591,28 @@ class CadRenderer {
     return pic;
   }
 
+  /// 배치의 켜진 뷰포트들: 용지 위 사각형과 배율 k (용지 길이 = 모델 길이 × k).
+  /// 치수 재기에서 배치 화면의 길이를 실제(모델) 길이로 바꿀 때 쓴다.
+  List<({ui.Rect rect, double k})> layoutViewports(DwvLayout layout) {
+    final out = <({ui.Rect rect, double k})>[];
+    if (layout.block < 0 || layout.block >= root.drawing.blocks.length) return out;
+    var first = true;
+    for (final e in root.drawing.blocks[layout.block].entities) {
+      if (e is! DwvViewport) continue;
+      if (e.id == 1 || (first && e.id == 0)) {
+        first = false;
+        continue;
+      }
+      first = false;
+      if (!e.on || !(e.viewHeight > 0) || !(e.height > 0)) continue;
+      out.add((
+        rect: ui.Rect.fromCenter(center: ui.Offset(e.cx, e.cy), width: e.width, height: e.height),
+        k: e.height / e.viewHeight,
+      ));
+    }
+    return out;
+  }
+
   /// 배치에 그릴 것이 있는지 (뷰포트나 선·글자)
   bool layoutHasContent(DwvLayout l) {
     if (l.block < 0 || l.block >= root.drawing.blocks.length) return false;
