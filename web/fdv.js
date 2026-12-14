@@ -6,7 +6,13 @@
     if (!dbp) dbp = new Promise(function (res, rej) {
       var r = indexedDB.open(DB, 1);
       r.onupgradeneeded = function () { r.result.createObjectStore(ST); };
-      r.onsuccess = function () { res(r.result); };
+      r.onsuccess = function () {
+        var d = r.result;
+        // 사파리가 저장소 연결을 끊으면(앱을 내렸다 올 때 등) 다음 번에 새로 연다
+        d.onclose = function () { dbp = null; };
+        d.onversionchange = function () { try { d.close(); } catch (e) {} dbp = null; };
+        res(d);
+      };
       r.onerror = function () { dbp = null; rej(r.error); };
     });
     return dbp;
@@ -14,7 +20,9 @@
   function run(mode, fn) {
     return db().then(function (d) {
       return new Promise(function (res, rej) {
-        var t = d.transaction(ST, mode), req = fn(t.objectStore(ST));
+        var t, req;
+        try { t = d.transaction(ST, mode); req = fn(t.objectStore(ST)); }
+        catch (e) { dbp = null; rej(e); return; }
         t.oncomplete = function () { res(req ? req.result : undefined); };
         t.onerror = t.onabort = function () { rej(t.error); };
       });

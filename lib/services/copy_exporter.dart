@@ -3,13 +3,16 @@ import 'dart:ui' as ui;
 
 import 'package:flutter/services.dart' show rootBundle;
 import 'package:intl/intl.dart';
-import 'package:material_ui/material_ui.dart' show Color, Offset, Size;
+import 'package:material_ui/material_ui.dart' show Color, Offset, Rect, Size;
 import 'package:pdf/pdf.dart' as pp;
 import 'package:pdfrx/pdfrx.dart' as rx;
 
 import '../models/annotation.dart';
+import '../models/memo_shape.dart';
 import '../widgets/memo_painter.dart';
+import 'image_decode.dart';
 import 'local_fs.dart';
+import 'pdf_passwords.dart';
 import 'pdf_edit/pdf_core.dart';
 import 'pdf_edit/pdf_file.dart';
 import 'pdf_edit/pdf_update.dart';
@@ -31,14 +34,15 @@ class CopyExporter {
     try {
       file = PdfFile.parse(bytes);
     } on PdfEncryptedException {
-      // 열기 암호 없이 권한만 잠긴 PDF: 잠금을 푼 사본에 메모를 합친다
-      file = PdfFile.parse(await _removeSecurity(bytes));
+      // 암호 걸린 PDF: 잠금을 푼 사본에 메모를 합친다.
+      // 열기 암호가 있으면 뷰어에서 맞혀 둔 암호를 쓴다 (권한만 잠긴 PDF는 암호 없이 됨)
+      file = PdfFile.parse(await _removeSecurity(bytes, PdfPasswords.of(sourcePath)));
     }
     return mergeMemo(file, memo, _fontBytes!);
   }
 
-  static Future<Uint8List> _removeSecurity(Uint8List bytes) async {
-    final doc = await rx.PdfDocument.openData(bytes);
+  static Future<Uint8List> _removeSecurity(Uint8List bytes, String? password) async {
+    final doc = await rx.PdfDocument.openData(bytes, passwordProvider: rx.createSimplePasswordProvider(password));
     try {
       return await doc.encodePdf(removeSecurity: true);
     } finally {
@@ -64,6 +68,9 @@ class CopyExporter {
       final page = pp.PdfPage(ov, pageFormat: pp.PdfPageFormat(size.width, size.height));
       final g = page.getGraphics();
       final d = _Draw(g, size, font);
+      for (final sh in pm.shapes) {
+        d.shape(sh);
+      }
       for (final s in pm.strokes) {
         d.stroke(s);
       }
@@ -143,7 +150,7 @@ class CopyExporter {
 
   /// 사진 + 메모 → 새 PNG 바이트 (원본 해상도 유지).
   static Future<Uint8List> imageWithMemo(String sourcePath, DocumentMemo memo) async {
-    final data = await LocalFs.readBytes(sourcePath);
+    final data = await ImageDecode.displayable(sourcePath, await LocalFs.readBytes(sourcePath));
     final codec = await ui.instantiateImageCodec(data);
     final frame = await codec.getNextFrame();
     final img = frame.image;
@@ -201,6 +208,65 @@ class _Draw {
     }
 
     s.highlighter ? _alpha(0.35, draw) : draw();
+  }
+
+  void _poly(List<Offset> pts) {
+    _moveTo(pts.first);
+    for (final p in pts.skip(1)) {
+      _lineTo(p);
+    }
+    g.closePath();
+  }
+
+  void shape(ShapeNote sh) {
+    final a = _p(sh.a), b = _p(sh.b);
+    final w = sh.width * size.width;
+    final col = _c(sh.color);
+    final fill = sh.fill;
+    void stroke() => g
+      ..setStrokeColor(col)
+      ..setLineWidth(w)
+      ..setLineCap(pp.PdfLineCap.round)
+      ..setLineJoin(pp.PdfLineJoin.round);
+    void filled(void Function() path) {
+      if (fill == null) return;
+      _alpha(fill.a, () {
+        g.setFillColor(_c(fill));
+        path();
+        g.fillPath();
+      });
+    }
+
+    switch (sh.kind) {
+      case ShapeKind.line:
+        stroke();
+        _moveTo(a);
+        _lineTo(b);
+        g.strokePath();
+      case ShapeKind.arrow:
+        final head = arrowHead(a, b, w);
+        stroke();
+        _moveTo(a);
+        _lineTo((head[1] + head[2]) / 2);
+        g.strokePath();
+        g.setFillColor(col);
+        _poly(head);
+        g.fillPath();
+      case ShapeKind.ellipse:
+        final r = Rect.fromPoints(a, b);
+        void oval() => g.drawEllipse(r.center.dx, _y(r.center.dy), r.width / 2, r.height / 2);
+        filled(oval);
+        stroke();
+        oval();
+        g.strokePath();
+      case ShapeKind.rect:
+      case ShapeKind.triangle:
+        final pts = shapePolygon(sh.kind, a, b)!;
+        filled(() => _poly(pts));
+        stroke();
+        _poly(pts);
+        g.strokePath();
+    }
   }
 
   void measure(Measure m, PageScale? scale) {

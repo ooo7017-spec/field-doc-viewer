@@ -1,13 +1,16 @@
 import 'dart:async';
 import 'dart:typed_data';
 
+import 'package:path/path.dart' as p;
 import 'package:material_ui/material_ui.dart';
 import 'package:pdfrx/pdfrx.dart';
 
 import '../models/annotation.dart';
 import '../models/file_item.dart';
+import '../services/image_decode.dart';
 import '../services/local_fs.dart';
 import '../services/memo_store.dart';
+import '../services/pdf_passwords.dart';
 import '../widgets/color_palette.dart';
 import '../widgets/measure_draft.dart';
 import '../widgets/memo_layer.dart';
@@ -15,6 +18,10 @@ import '../widgets/memo_painter.dart';
 import '../widgets/pin_widgets.dart';
 import '../widgets/save_copy_sheet.dart';
 import '../widgets/scale_dialogs.dart';
+import '../widgets/shape_options.dart';
+import '../services/copy_exporter.dart';
+import '../widgets/measure_delete_dialog.dart';
+import '../widgets/share_button.dart';
 
 /// 문서 보기 + 메모 화면.
 ///
@@ -45,6 +52,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   int _page = 1; // 1부터
   MemoTool _tool = MemoTool.pen;
   Color _color = penColors.first;
+  final ShapeSettings _shape = ShapeSettings();
   int _repaint = 0;
   int? _focusedPin;
   Timer? _focusTimer;
@@ -90,9 +98,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
         }
         setState(() => _pdf = doc);
       } else {
-        final bytes = await LocalFs.readBytes(widget.document.localPath);
+        final bytes = await ImageDecode.displayable(
+            widget.document.displayName, await LocalFs.readBytes(widget.document.localPath));
         _imageBytes = bytes;
-        final img = await decodeImageFromList(bytes);
+        final img = await decodeImageFromList(bytes).catchError(
+            (Object _) => throw FormatException(ImageDecode.explain(widget.document.displayName)));
         if (!mounted) return;
         setState(() => _imageSize = Size(img.width.toDouble(), img.height.toDouble()));
         img.dispose();
@@ -111,21 +121,37 @@ class _ViewerScreenState extends State<ViewerScreen> {
   }
 
   /// PDF 열기. 기기가 바쁠 때 가끔 실패하는 경우가 있어 한 번 더 시도한다.
+  /// 암호가 걸린 PDF면 암호 입력 창을 띄우고, 맞은 암호는 앱이 켜져 있는 동안 기억한다.
   Future<PdfDocument> _openPdfWithRetry(String path) async {
-    if (LocalFs.isWeb) {
-      return PdfDocument.openData(await LocalFs.readBytes(path), sourceName: path);
+    final asker = PdfPasswords.asker(context, path, fileName: widget.document.displayName);
+    Future<PdfDocument> open() async {
+      if (LocalFs.isWeb) {
+        return PdfDocument.openData(await LocalFs.readBytes(path), sourceName: path, passwordProvider: asker.call);
+      }
+      return PdfDocument.openFile(path, passwordProvider: asker.call);
     }
+
+    PdfDocument doc;
     try {
-      return await PdfDocument.openFile(path);
+      doc = await open();
+    } on PdfPasswordException {
+      rethrow; // 취소했으면 다시 묻지 않는다
     } catch (_) {
+      if (LocalFs.isWeb) rethrow;
       await Future<void>.delayed(const Duration(milliseconds: 400));
-      return PdfDocument.openFile(path);
+      doc = await open();
     }
+    final pw = asker.lastTried;
+    if (pw != null && pw.isNotEmpty) PdfPasswords.remember(path, pw);
+    return doc;
   }
 
   String _describeOpenError(Object e) {
+    if (e is FormatException) return e.message;
     final s = '$e';
-    if (s.contains('assword')) return '암호가 걸린 PDF는 아직 열 수 없어요.';
+    if (e is PdfPasswordException || s.contains('assword')) {
+      return '암호를 입력하지 않아 열지 않았어요.\n다시 열면 암호를 입력할 수 있어요.';
+    }
     if (s.contains('format') || s.contains('FPDF_ERR_FORMAT') || s.contains('corrupt')) {
       return '파일이 손상되었거나 끝까지 받지 못했어요.\nNAS 목록에서 다시 열어 주세요.';
     }
@@ -265,6 +291,38 @@ class _ViewerScreenState extends State<ViewerScreen> {
   void _snack(String text) =>
       ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(text)));
 
+  Future<void> _measureTap(int pageIndex, Measure m) async {
+    final value = MeasureMath.value(m, _aspect(pageIndex), _memo.pageIfAny(pageIndex)?.scale);
+    final act = await showMeasureDialog(context,
+        value: value, name: m.name, color: m.color, title: m.kind == MeasureKind.area ? '면적' : '치수');
+    if (act == null || !mounted) return;
+    switch (act) {
+      case MeasureDelete():
+        _memo.removeMeasure(pageIndex, m);
+      case MeasureRename(:final name):
+        _memo.renameMeasure(m, name);
+    }
+    _changed();
+  }
+
+  List<MeasureRow> _measureRows() => [
+        for (final i in _memo.annotatedPages)
+          for (final m in _memo.pageIfAny(i)!.measures)
+            (
+              key: (i, m),
+              name: m.name,
+              value: MeasureMath.value(m, _aspect(i), _memo.pageIfAny(i)!.scale),
+              color: m.color,
+              m2: MeasureMath.areaM2(m, _aspect(i), _memo.pageIfAny(i)!.scale),
+              page: _pageCount > 1 ? '${i + 1} 페이지' : null,
+            ),
+      ];
+
+  void _showMeasureList() => showMeasureList(context, _measureRows, (key) async {
+        final (i, m) = key as (int, Measure);
+        await _measureTap(i, m);
+      });
+
   Future<void> _measureDone(MeasureMode mode, List<Offset> pts) async {
     final pageIndex = _page - 1;
     final aspect = _aspect(pageIndex);
@@ -352,6 +410,18 @@ class _ViewerScreenState extends State<ViewerScreen> {
     _flash(r.pin.number);
   }
 
+  /// 공유용 메모 사본 (메모가 없으면 null)
+  MemoCopyBuilder? _memoCopy() {
+    if (_memo.isEmpty) return null;
+    final path = widget.document.localPath;
+    final memo = _memo;
+    final base = p.basenameWithoutExtension(widget.document.displayName);
+    final pdf = _isPdf;
+    return () async => pdf
+        ? (await CopyExporter.pdfWithMemo(path, memo), '${base}_메모.pdf')
+        : (await CopyExporter.imageWithMemo(path, memo), '${base}_메모.png');
+  }
+
   Future<void> _save() async {
     MemoStore.save(widget.document, _memo);
     final saved = await showSaveCopySheet(context, widget.document, _memo);
@@ -408,6 +478,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
             ],
           ),
           actions: [
+            if (_loadError == null)
+              ShareButton(document: widget.document, memoCopy: _memoCopy),
             IconButton(
               tooltip: '메모 목록',
               onPressed: _loadError == null ? _showList : null,
@@ -557,6 +629,8 @@ class _ViewerScreenState extends State<ViewerScreen> {
                     onPlace: _place,
                     draft: _draft,
                     onMeasureDone: _measureDone,
+                    onMeasureTap: (m) => _measureTap(pageIndex, m),
+                    shape: _shape,
                   )
                 else
                   IgnorePointer(
@@ -585,6 +659,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
     final tools = [
       (MemoTool.pen, Icons.edit, '펜'),
       (MemoTool.highlighter, Icons.border_color, '형광펜'),
+      (MemoTool.shape, Icons.category_outlined, '도형'),
       (MemoTool.text, Icons.text_fields, '글자'),
       (MemoTool.pin, Icons.push_pin_outlined, '핀'),
       (MemoTool.measure, Icons.straighten, '치수'),
@@ -616,6 +691,16 @@ class _ViewerScreenState extends State<ViewerScreen> {
               ]),
               if (_tool == MemoTool.measure)
                 _measureBar()
+              else if (_tool == MemoTool.shape)
+                ConstrainedBox(
+                  constraints: const BoxConstraints(maxWidth: 720),
+                  child: ShapeOptionsBar(
+                    settings: _shape,
+                    lineColor: _color,
+                    onChanged: () => setState(() {}),
+                    onLineColor: (c) => setState(() => _color = c),
+                  ),
+                )
               else if (_tool != MemoTool.eraser)
                 Wrap(spacing: 0, crossAxisAlignment: WrapCrossAlignment.center, children: [
                   for (final c in colors)
@@ -715,12 +800,19 @@ extension on _ViewerScreenState {
                   label: Text(scale == null ? '축척 없음' : '축척 ${scale.label}'),
                   onPressed: _chooseScale,
                 ),
+                ActionChip(
+                  avatar: const Icon(Icons.format_list_numbered, size: 18),
+                  label: const Text('치수 목록'),
+                  onPressed: _showMeasureList,
+                ),
               ]),
               const SizedBox(height: 6),
               Row(children: [
                 Expanded(
                   child: Text(
-                    d.mode.hint(d.points.length),
+                    d.points.isEmpty && d.mode != MeasureMode.calibrate
+                        ? '${d.mode.hint(0)} · 넣은 치수는 숫자를 누르면 이름 붙이기·지우기'
+                        : d.mode.hint(d.points.length),
                     style: const TextStyle(fontSize: 13, color: Color(0xFF3D4A57)),
                   ),
                 ),
@@ -736,8 +828,18 @@ extension on _ViewerScreenState {
                       child: const Text('면적 완료'),
                     ),
                   ),
-                if (d.points.isNotEmpty)
+                if (d.points.isNotEmpty) ...[
+                  TextButton.icon(
+                    onPressed: () {
+                      d.points.removeLast();
+                      d.dragging = false;
+                      d.changed();
+                    },
+                    icon: const Icon(Icons.undo, size: 18),
+                    label: const Text('한 점 뒤로'),
+                  ),
                   TextButton(onPressed: d.clear, child: const Text('취소')),
+                ],
               ]),
             ],
           ),

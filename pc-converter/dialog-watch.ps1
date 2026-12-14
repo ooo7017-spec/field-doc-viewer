@@ -61,7 +61,8 @@ $end = (Get-Date).AddMinutes($MaxMinutes)
 $lastPoke = Get-Date '2000-01-01'
 $upids = [uint32[]]@($Pids -split '[,; ]+' | Where-Object { $_ } | ForEach-Object { [uint32]$_ })
 while ((Get-Date) -lt $end -and -not (Test-Path -LiteralPath $StopFlag)) {
-  # 변환 프로그램이 강제로 끝났으면(시간 초과·재설치 등) 같이 끝낸다. 남아 있으면 다음 변환에 ESC를 계속 보냄
+  # 변환이 끝났거나 중간에 꺼졌으면(멈춤 신호를 못 남김) 같이 끝낸다.
+  # 안 그러면 다음 변환 중에도 ESC를 보내 방해한다.
   if ($ParentPid -gt 0 -and -not (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) { break }
   try {
     foreach ($line in [FdvDlg]::CloseDialogs($upids)) {

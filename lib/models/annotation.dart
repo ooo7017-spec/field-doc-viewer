@@ -1,8 +1,10 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'memo_shape.dart';
+
 /// 메모 도구 종류.
-enum MemoTool { pen, highlighter, text, pin, measure, eraser }
+enum MemoTool { pen, highlighter, shape, text, pin, measure, eraser }
 
 /// 치수 재기 종류.
 enum MeasureKind { distance, slope, area }
@@ -110,9 +112,12 @@ class PinNote {
 /// 도면 위에서 잰 치수 하나 (거리, 기울기, 면적).
 /// 값은 저장하지 않고 그릴 때마다 페이지 축척으로 계산한다. 축척을 고치면 숫자도 같이 바뀐다.
 class Measure {
-  Measure({required this.kind, required this.points, required this.color});
+  Measure({required this.kind, required this.points, required this.color, this.name = ''});
 
   final MeasureKind kind;
+
+  /// 이름 (예: 거실). 비어 있으면 값만 보인다
+  String name;
 
   /// 비율 좌표. 거리·기울기는 2개, 면적은 3개 이상.
   final List<Offset> points;
@@ -122,12 +127,47 @@ class Measure {
         'k': kind.name,
         'p': points.map(_offJ).toList(),
         'c': color.toARGB32(),
+        if (name.isNotEmpty) 't': name,
       };
 
   factory Measure.fromJson(Map<String, dynamic> j) => Measure(
         kind: MeasureKind.values.byName(j['k'] as String),
         points: (j['p'] as List).map((e) => _off(e as List)).toList(),
         color: Color(j['c'] as int),
+        name: j['t'] as String? ?? '',
+      );
+}
+
+/// 도형 메모 (선, 화살표, 사각형, 삼각형, 원). 두 점은 비율 좌표(끌기 시작·끝).
+class ShapeNote {
+  ShapeNote({required this.kind, required this.a, required this.b, required this.color, this.fill, required this.width});
+
+  final ShapeKind kind;
+  final Offset a, b;
+  final Color color;
+
+  /// 채우기 색 (투명도 포함). null이면 채우기 없음
+  final Color? fill;
+
+  /// 선 굵기 (페이지 가로 길이 대비 비율)
+  final double width;
+
+  Map<String, dynamic> toJson() => {
+        'k': kind.name,
+        'a': _offJ(a),
+        'b': _offJ(b),
+        'c': color.toARGB32(),
+        if (fill != null) 'f': fill!.toARGB32(),
+        'w': width,
+      };
+
+  factory ShapeNote.fromJson(Map<String, dynamic> j) => ShapeNote(
+        kind: ShapeKind.values.byName(j['k'] as String),
+        a: _off(j['a'] as List),
+        b: _off(j['b'] as List),
+        color: Color(j['c'] as int),
+        fill: j['f'] == null ? null : Color(j['f'] as int),
+        width: (j['w'] as num).toDouble(),
       );
 }
 
@@ -166,8 +206,20 @@ class MeasureMath {
     return '$b mm';
   }
 
-  /// 화면·사본에 표시할 글자
+  /// 화면·사본에 표시할 글자 (이름이 있으면 앞에 붙인다)
   static String label(Measure m, double aspect, PageScale? scale) {
+    final v = value(m, aspect, scale);
+    return m.name.isEmpty ? v : '${m.name} $v';
+  }
+
+  /// 면적(m²). 면적 치수가 아니거나 축척이 없으면 null
+  static double? areaM2(Measure m, double aspect, PageScale? scale) {
+    if (m.kind != MeasureKind.area || scale == null) return null;
+    return area(m.points, aspect) * scale.mmPerWidth * scale.mmPerWidth / 1e6;
+  }
+
+  /// 값만 (이름 없이)
+  static String value(Measure m, double aspect, PageScale? scale) {
     switch (m.kind) {
       case MeasureKind.distance:
         if (scale == null) return '축척 없음';
@@ -215,9 +267,10 @@ class PageMemo {
   final List<TextNote> notes = [];
   final List<PinNote> pins = [];
   final List<Measure> measures = [];
+  final List<ShapeNote> shapes = [];
   PageScale? scale;
 
-  bool get isEmpty => strokes.isEmpty && notes.isEmpty && pins.isEmpty && measures.isEmpty;
+  bool get isEmpty => strokes.isEmpty && notes.isEmpty && pins.isEmpty && measures.isEmpty && shapes.isEmpty;
 
   /// 저장할 것이 아무것도 없는지 (축척만 있어도 보관한다)
   bool get isBlank => isEmpty && scale == null;
@@ -227,6 +280,7 @@ class PageMemo {
         'n': notes.map((e) => e.toJson()).toList(),
         'p': pins.map((e) => e.toJson()).toList(),
         'm': measures.map((e) => e.toJson()).toList(),
+        if (shapes.isNotEmpty) 'sh': shapes.map((e) => e.toJson()).toList(),
         if (scale != null) 'sc': {'mm': scale!.mmPerWidth, 'l': scale!.label},
       };
 
@@ -237,6 +291,7 @@ class PageMemo {
       ..notes.addAll((j['n'] as List? ?? []).map((e) => TextNote.fromJson(e as Map<String, dynamic>)))
       ..pins.addAll((j['p'] as List? ?? []).map((e) => PinNote.fromJson(e as Map<String, dynamic>)))
       ..measures.addAll((j['m'] as List? ?? []).map((e) => Measure.fromJson(e as Map<String, dynamic>)))
+      ..shapes.addAll((j['sh'] as List? ?? []).map((e) => ShapeNote.fromJson(e as Map<String, dynamic>)))
       ..scale = sc == null ? null : (mmPerWidth: (sc['mm'] as num).toDouble(), label: sc['l'] as String);
   }
 }
@@ -291,6 +346,11 @@ class DocumentMemo {
     return pin;
   }
 
+  void addShape(int pageIndex, ShapeNote sh) {
+    page(pageIndex).shapes.add(sh);
+    _history.add(_HistoryEntry.added(pageIndex, sh));
+  }
+
   void addMeasure(int pageIndex, Measure m) {
     page(pageIndex).measures.add(m);
     _history.add(_HistoryEntry.added(pageIndex, m));
@@ -317,6 +377,47 @@ class DocumentMemo {
     if (i < 0) return;
     p.pins.removeAt(i);
     _history.add(_HistoryEntry.removed(pageIndex, pin, i));
+  }
+
+  /// 치수 하나 지우기 (되돌리기 가능)
+  void removeMeasure(int pageIndex, Measure m) {
+    final p = _pages[pageIndex];
+    if (p == null) return;
+    final i = p.measures.indexOf(m);
+    if (i < 0) return;
+    p.measures.removeAt(i);
+    _history.add(_HistoryEntry.removed(pageIndex, m, i));
+  }
+
+  /// 화면 [size]의 페이지에서 [point](비율 좌표)를 눌렀을 때 그 숫자(값 표시)가 있는 치수.
+  /// 선이 아니라 숫자 상자로 고르는 건, 기존 치수 끝에서 새로 재기 시작하는 것과 헷갈리지 않게 하려고.
+  Measure? measureLabelAt(int pageIndex, Offset point, Size size) {
+    final p = _pages[pageIndex];
+    if (p == null) return null;
+    final fs = (size.width * 0.016).clamp(10.0, 120.0);
+    final tap = Offset(point.dx * size.width, point.dy * size.height);
+    Measure? best;
+    var bestD = double.infinity;
+    for (final m in p.measures) {
+      final a = MeasureMath.labelAnchor(m);
+      final c = Offset(a.dx * size.width, a.dy * size.height);
+      final dx = (tap.dx - c.dx).abs(), dy = (tap.dy - c.dy).abs();
+      // 숫자 상자 크기 정도 (손가락 여유 포함). 이름이 있으면 그만큼 넓다
+      if (dx <= fs * (4 + m.name.length * 0.55) + 16 && dy <= fs + 16) {
+        final d = dx + dy;
+        if (d < bestD) {
+          bestD = d;
+          best = m;
+        }
+      }
+    }
+    return best;
+  }
+
+  /// 치수 이름 바꾸기 (되돌리기 가능)
+  void renameMeasure(Measure m, String name) {
+    _history.add(_HistoryEntry.renamed(m, m.name));
+    m.name = name;
   }
 
   /// [point] 근처(비율 좌표 [radius] 이내)의 메모 하나를 지운다. 핀은 지우개로 지우지 않는다(실수 방지).
@@ -348,6 +449,15 @@ class DocumentMemo {
         return true;
       }
     }
+    for (var i = p.shapes.length - 1; i >= 0; i--) {
+      final sh = p.shapes[i];
+      // 가로·세로 비율이 달라도 대략 맞도록 비율 좌표 그대로 거리 계산
+      if (shapeDistance(sh.kind, sh.a, sh.b, point, filled: sh.fill != null) <= radius + sh.width) {
+        p.shapes.removeAt(i);
+        _history.add(_HistoryEntry.removed(pageIndex, sh, i));
+        return true;
+      }
+    }
     for (var i = p.strokes.length - 1; i >= 0; i--) {
       final s = p.strokes[i];
       if (s.points.any((q) => (q - point).distance <= radius + s.width)) {
@@ -367,6 +477,10 @@ class DocumentMemo {
       (item as PinNote).text = h.previousText!;
       return;
     }
+    if (h.kind == _Kind.renamed) {
+      (item as Measure).name = h.previousText!;
+      return;
+    }
     if (h.kind == _Kind.scale) {
       h.previousScales!.forEach((i, s) => page(i).scale = s);
       return;
@@ -377,12 +491,14 @@ class DocumentMemo {
       if (item is Stroke) p.strokes.remove(item);
       if (item is TextNote) p.notes.remove(item);
       if (item is PinNote) p.pins.remove(item);
+      if (item is ShapeNote) p.shapes.remove(item);
     } else {
       final i = h.index!;
       if (item is Measure) p.measures.insert(i.clamp(0, p.measures.length), item);
       if (item is Stroke) p.strokes.insert(i.clamp(0, p.strokes.length), item);
       if (item is TextNote) p.notes.insert(i.clamp(0, p.notes.length), item);
       if (item is PinNote) p.pins.insert(i.clamp(0, p.pins.length), item);
+      if (item is ShapeNote) p.shapes.insert(i.clamp(0, p.shapes.length), item);
     }
   }
 
@@ -408,7 +524,7 @@ class DocumentMemo {
   }
 }
 
-enum _Kind { added, removed, edited, scale }
+enum _Kind { added, removed, edited, scale, renamed }
 
 class _HistoryEntry {
   _HistoryEntry.added(this.pageIndex, this.item)
@@ -424,6 +540,12 @@ class _HistoryEntry {
       : item = pin,
         pageIndex = -1,
         kind = _Kind.edited,
+        index = null,
+        previousScales = null;
+  _HistoryEntry.renamed(Measure m, this.previousText)
+      : item = m,
+        pageIndex = -1,
+        kind = _Kind.renamed,
         index = null,
         previousScales = null;
   _HistoryEntry.scale(this.previousScales)

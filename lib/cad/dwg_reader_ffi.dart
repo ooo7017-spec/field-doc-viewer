@@ -6,6 +6,7 @@ import 'dart:typed_data';
 import 'package:ffi/ffi.dart';
 
 import 'dwg_read_exception.dart';
+import 'dxf_prep.dart';
 import 'dwv.dart';
 
 typedef _ExportC = Int32 Function(Pointer<Utf8>, Pointer<Pointer<Uint8>>, Pointer<Uint32>);
@@ -27,6 +28,21 @@ class DwgReader {
   }
 
   static DwvDrawing _readSync(String path, String? libPath) {
+    // 한글 옛 DXF(CP949)는 읽기 엔진이 알아듣는 표기로 바꾼 임시 파일로 읽는다
+    if (path.toLowerCase().endsWith('.dxf')) {
+      final fixed = prepareDxf(File(path).readAsBytesSync());
+      if (fixed != null) {
+        final dir = Directory.systemTemp.createTempSync('fdv_dxf');
+        final tmp = File('${dir.path}/in.dxf')..writeAsBytesSync(fixed);
+        try {
+          return _readSync(tmp.path, libPath);
+        } finally {
+          try {
+            dir.deleteSync(recursive: true);
+          } catch (_) {}
+        }
+      }
+    }
     final DynamicLibrary lib;
     try {
       lib = DynamicLibrary.open(libPath ?? 'libdwgview.so');

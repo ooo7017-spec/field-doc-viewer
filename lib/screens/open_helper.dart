@@ -1,3 +1,4 @@
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:file_picker/file_picker.dart';
@@ -128,7 +129,7 @@ class OpenHelper {
   }
 
   /// 기기 파일 고르기.
-  static const _deviceExts = ['pdf', 'dwg', 'jpg', 'jpeg', 'png', 'webp', 'txt', 'csv', 'log', 'md', 'ini', 'json', 'xml', 'lsp', 'scr', 'xlsx', 'xlsm', 'hwp', 'hwpx', 'docx', 'pptx'];
+  static const _deviceExts = ['pdf', 'dwg', 'dxf', 'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'heic', 'heif', 'tif', 'tiff', 'txt', 'csv', 'log', 'md', 'ini', 'json', 'xml', 'lsp', 'scr', 'xlsx', 'xlsm', 'hwp', 'hwpx', 'docx', 'pptx'];
 
   static Future<void> pickFromDevice(BuildContext context) async {
     // 웹(아이폰): 확장자 제한을 걸면 DWG가 회색으로 막히는 경우가 있어 모든 파일을 보여준다.
@@ -216,14 +217,16 @@ class OpenHelper {
                           : ViewerScreen(document: d, notice: notice);
     // 넓은 화면(PC 브라우저): 오른쪽 보기 칸에 연다
     if (DocPane.active) {
+      // 새로고침해도 이 파일을 다시 열어 주려고 기억
+      AppState.instance.store.setUiString('pane.doc', jsonEncode(d.toJson()));
       DocPane.open(context, d.remotePath ?? d.localPath, page);
       return;
     }
     await Navigator.of(context).push(MaterialPageRoute(builder: page));
   }
 
-  /// 앱 안 캐드 뷰어로 여는 파일 (DXF는 아직 PDF 흐름)
-  static bool isCadFile(String name) => p.extension(name).toLowerCase() == '.dwg';
+  /// 앱 안 캐드 뷰어로 여는 파일
+  static bool isCadFile(String name) => const {'.dwg', '.dxf'}.contains(p.extension(name).toLowerCase());
 
   /// 앱 안 엑셀 보기로 여는 파일 (옛날 .xls는 아직 PDF 흐름)
   /// 앱 안 한글 보기로 여는 파일
@@ -259,12 +262,25 @@ class OpenHelper {
   }
 
   /// 진행률 대화상자를 띄우고 작업을 실행한다. 실패하면 이유를 보여주고 null.
+  ///
+  /// 대화상자는 맨 위(전체 화면) 층에 뜬다. 넓은 화면의 오른쪽 보기 칸(도면 → PDF로 보기)에서
+  /// 부르면 [context]의 가까운 Navigator는 보기 칸의 것이라, 그걸로 닫으면 대화상자 대신
+  /// 도면 화면이 닫혀 "내려받는 중"에서 멈춘다. 그래서 대화상자를 올린 맨 위 Navigator로 닫는다.
   static Future<T?> _withProgress<T>(
     BuildContext context,
     String title,
     Future<T> Function(void Function(int, int) progress) job,
   ) async {
     final value = ValueNotifier<double?>(null);
+    // showDialog가 대화상자를 올리는 바로 그 Navigator (맨 위 층)
+    final nav = Navigator.of(context, rootNavigator: true);
+    var open = true;
+    void closeDialog() {
+      if (!open) return;
+      open = false;
+      if (nav.mounted) nav.pop();
+    }
+
     showDialog(
       context: context,
       barrierDismissible: false,
@@ -280,11 +296,11 @@ class OpenHelper {
       final r = await job((count, total) {
         if (total > 0) value.value = count / total;
       });
-      if (context.mounted) Navigator.of(context).pop();
+      closeDialog();
       return r;
     } catch (e) {
+      closeDialog();
       if (context.mounted) {
-        Navigator.of(context).pop();
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
       }
       return null;

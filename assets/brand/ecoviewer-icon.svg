@@ -1,0 +1,11 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="120" height="120" viewBox="0 0 120.00 120">
+<rect x="0" y="0" width="120" height="120" rx="26" fill="#0C447C"/>
+<clipPath id="tc"><rect x="0" y="0" width="120" height="120" rx="26"/></clipPath>
+<circle cx="24" cy="98" r="42" fill="#185FA5" clip-path="url(#tc)"/>
+<rect x="22" y="18" width="54" height="70" rx="8" fill="#1D9E75"/>
+<rect x="32" y="28" width="54" height="70" rx="8" fill="#FFFFFF"/>
+<g stroke="#D3E6F5" stroke-width="4" stroke-linecap="round"><line x1="40" y1="44" x2="72" y2="44"/><line x1="40" y1="53" x2="66" y2="53"/><line x1="40" y1="62" x2="54" y2="62"/></g>
+<line x1="93" y1="85" x2="103" y2="95" stroke="#5DCAA5" stroke-width="7" stroke-linecap="round"/>
+<circle cx="78" cy="70" r="20" fill="none" stroke="#5DCAA5" stroke-width="4"/>
+<g transform="translate(78,70) rotate(38) scale(0.55)"><path d="M0 40 Q4 50 -2 58" fill="none" stroke="#1D9E75" stroke-width="6" stroke-linecap="round"/><path d="M0 40 C-24 22 -22 -16 0 -40 Q5 0 0 40 Z" fill="#1D9E75"/><path d="M0 40 Q5 0 0 -40 C22 -16 24 22 0 40 Z" fill="#5DCAA5"/></g>
+</svg>

@@ -3,10 +3,12 @@ import 'dart:math' as math;
 import 'package:flutter/foundation.dart';
 import 'package:material_ui/material_ui.dart';
 
+import 'office_password.dart';
 import '../models/file_item.dart';
 import '../services/local_fs.dart';
 import '../services/xlsx_reader.dart';
 import '../widgets/wheel_pan.dart';
+import '../widgets/share_button.dart';
 
 /// 엑셀(.xlsx) 보기: 시트 탭, 확대·이동, 머리글(A·B·C / 1·2·3) 고정.
 class ExcelViewerScreen extends StatefulWidget {
@@ -37,7 +39,13 @@ class _ExcelViewerScreenState extends State<ExcelViewerScreen> {
 
   Future<void> _load() async {
     try {
-      final bytes = await LocalFs.readBytes(widget.document.localPath);
+      final raw = await LocalFs.readBytes(widget.document.localPath);
+      if (!mounted) return;
+      final bytes = await unlockOfficeFile(context, raw, widget.document.displayName);
+      if (bytes == null) {
+        if (mounted) setState(() => _error = officePasswordCancelled);
+        return;
+      }
       final book = await compute(XlsxBook.parse, bytes);
       if (mounted) setState(() => _book = book);
     } on FormatException catch (e) {
@@ -54,6 +62,7 @@ class _ExcelViewerScreenState extends State<ExcelViewerScreen> {
       appBar: AppBar(
         title: Text(widget.document.displayName, maxLines: 1, overflow: TextOverflow.ellipsis),
         actions: [
+          ShareButton(document: widget.document),
           IconButton(
             tooltip: '처음 위치로',
             onPressed: () => _ctrl.value = Matrix4.identity(),

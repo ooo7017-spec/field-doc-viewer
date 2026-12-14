@@ -314,7 +314,7 @@ try {
       }
       if ($firstErr -and $hn -lt $cnt) { Log "  채움 색 바꾸기 실패 예: $firstErr" }
     } catch { Log "  채움 찾기 실패(건너뜀): $($_.Exception.Message)" }
-    finally { if ($ss) { try { $ss.Delete() } catch {} } }
+    finally { Set-Step ''; if ($ss) { try { $ss.Delete() } catch {} } }
     # 블록 안 채움까지 바꾸는 건 오래 걸려서 설정(hatchInBlocks)을 켰을 때만
     $inBlocks = $false
     try { if ($c -and $c.hatchInBlocks) { $inBlocks = $true } } catch {}
@@ -771,8 +771,9 @@ try {
       'frame' {
         $f = $pg.Frame
         $w = $f.MaxX - $f.MinX; $h = $f.MaxY - $f.MinY; $land = ($w -ge $h)
-        # 보정은 시험 출력용으로 A1 용지를 고르므로, 꼭 이 페이지의 용지를 고르기 전에 한다
-        # (뒤에 하면 첫 페이지만 A1로 나와 페이지마다 종이 크기가 달라짐)
+        # 창 좌표는 화면 좌표(DCS) 기준이라, 도곽 좌표(세계)를 바꿔 넣는다.
+        # 보정(시험 출력)은 용지를 A1로 바꿔 놓으므로, 용지를 고르기 "전"에 먼저 한다.
+        # (예전에는 고른 뒤에 해서 첫 장만 A1로 찍혀 다른 장과 크기가 달랐음)
         if (-not $script:off) { $script:off = Measure-PlotOffset $l $f $extW $extH }
         $medias = Set-PdfDevice $l
         $ps = Find-PaperScale $w $h
@@ -781,7 +782,6 @@ try {
         if (-not $m) { $ps = $null; $m = Select-Media $medias 841 594 $land }
         if ($m) { Invoke-Com { $l.CanonicalMediaName = $m.Name } | Out-Null; Invoke-Com { $l.PlotRotation = $(if ($m.Rotate) { 1 } else { 0 }) } | Out-Null }
         Invoke-Com { $l.PaperUnits = 1 } | Out-Null   # mm
-        # 창 좌표는 화면 좌표(DCS) 기준이라, 도곽 좌표(세계)를 바꿔 넣는다 (보정은 위에서 용지 고르기 전에 함)
         $w1 = Convert-ToPlotWin $f.MinX $f.MinY; $w2 = Convert-ToPlotWin $f.MaxX $f.MaxY
         $w3 = Convert-ToPlotWin $f.MinX $f.MaxY; $w4 = Convert-ToPlotWin $f.MaxX $f.MinY
         $ux = @($w1[0], $w2[0], $w3[0], $w4[0]); $uy = @($w1[1], $w2[1], $w3[1], $w4[1])
