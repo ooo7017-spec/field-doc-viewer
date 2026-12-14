@@ -1,7 +1,7 @@
 ﻿# ZWCAD 확인 창 자동 처리 (변환 중에만 따로 실행)
 # 글꼴 없음·프록시 개체·외부참조 알림처럼 도면을 열 때 뜨는 창이 변환을 멈추지 않도록,
 # ZWCAD가 띄운 표준 대화상자를 찾아 제목과 내용을 기록하고 기본 단추(엔터)를 눌러 닫는다.
-param([string]$Pids, [string]$LogFile, [string]$StopFlag, [int]$MaxMinutes = 15, [string]$StepFile = '')
+param([string]$Pids, [string]$LogFile, [string]$StopFlag, [int]$MaxMinutes = 15, [string]$StepFile = '', [int]$ParentPid = 0)
 Add-Type -TypeDefinition @'
 using System; using System.Text; using System.Collections.Generic; using System.Runtime.InteropServices;
 public static class FdvDlg {
@@ -61,6 +61,9 @@ $end = (Get-Date).AddMinutes($MaxMinutes)
 $lastPoke = Get-Date '2000-01-01'
 $upids = [uint32[]]@($Pids -split '[,; ]+' | Where-Object { $_ } | ForEach-Object { [uint32]$_ })
 while ((Get-Date) -lt $end -and -not (Test-Path -LiteralPath $StopFlag)) {
+  # 변환이 끝났거나 중간에 꺼졌으면(멈춤 신호를 못 남김) 같이 끝낸다.
+  # 안 그러면 다음 변환 중에도 ESC를 보내 방해한다.
+  if ($ParentPid -gt 0 -and -not (Get-Process -Id $ParentPid -ErrorAction SilentlyContinue)) { break }
   try {
     foreach ($line in [FdvDlg]::CloseDialogs($upids)) {
       Add-Content -LiteralPath $LogFile -Value ((Get-Date -Format 'yyyy-MM-dd HH:mm:ss') + '  ZWCAD 확인 창 자동 처리: ' + $line) -Encoding UTF8
