@@ -86,7 +86,7 @@ try {
   Set-Step ''
   if ($zwPids.Count -gt 0) {
     $watchArgs = @('-NoProfile', '-ExecutionPolicy', 'Bypass', '-WindowStyle', 'Hidden', '-File', ('"' + (Join-Path $Here 'dialog-watch.ps1') + '"'),
-      '-Pids', ($zwPids -join ','), '-LogFile', ('"' + $LogFile + '"'), '-StopFlag', ('"' + $stopFlag + '"'), '-StepFile', ('"' + $script:StepFile + '"'))
+      '-Pids', ($zwPids -join ','), '-LogFile', ('"' + $LogFile + '"'), '-StopFlag', ('"' + $stopFlag + '"'), '-StepFile', ('"' + $script:StepFile + '"'), '-ParentPid', $PID)
     try { $watcherProc = Start-Process -FilePath 'powershell.exe' -ArgumentList $watchArgs -WindowStyle Hidden -PassThru } catch { Log "  확인 창 감시를 켜지 못했어요: $_" }
   }
 
@@ -771,6 +771,9 @@ try {
       'frame' {
         $f = $pg.Frame
         $w = $f.MaxX - $f.MinX; $h = $f.MaxY - $f.MinY; $land = ($w -ge $h)
+        # 보정은 시험 출력용으로 A1 용지를 고르므로, 꼭 이 페이지의 용지를 고르기 전에 한다
+        # (뒤에 하면 첫 페이지만 A1로 나와 페이지마다 종이 크기가 달라짐)
+        if (-not $script:off) { $script:off = Measure-PlotOffset $l $f $extW $extH }
         $medias = Set-PdfDevice $l
         $ps = Find-PaperScale $w $h
         $m = $null
@@ -778,8 +781,7 @@ try {
         if (-not $m) { $ps = $null; $m = Select-Media $medias 841 594 $land }
         if ($m) { Invoke-Com { $l.CanonicalMediaName = $m.Name } | Out-Null; Invoke-Com { $l.PlotRotation = $(if ($m.Rotate) { 1 } else { 0 }) } | Out-Null }
         Invoke-Com { $l.PaperUnits = 1 } | Out-Null   # mm
-        # 창 좌표는 화면 좌표(DCS) 기준이라, 도곽 좌표(세계)를 바꿔 넣는다
-        if (-not $script:off) { $script:off = Measure-PlotOffset $l $f $extW $extH }
+        # 창 좌표는 화면 좌표(DCS) 기준이라, 도곽 좌표(세계)를 바꿔 넣는다 (보정은 위에서 용지 고르기 전에 함)
         $w1 = Convert-ToPlotWin $f.MinX $f.MinY; $w2 = Convert-ToPlotWin $f.MaxX $f.MaxY
         $w3 = Convert-ToPlotWin $f.MinX $f.MaxY; $w4 = Convert-ToPlotWin $f.MaxX $f.MinY
         $ux = @($w1[0], $w2[0], $w3[0], $w4[0]); $uy = @($w1[1], $w2[1], $w3[1], $w4[1])
