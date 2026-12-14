@@ -473,6 +473,43 @@ class CadRenderer {
     });
   }
 
+  /// MTEXT 한 줄을 [width] 안에 들어가게 나눈다. 띄어쓰기에서 먼저 끊고,
+  /// 한 낱말이 폭보다 길면 글자 단위로 끊는다(캐드와 같은 방식).
+  static List<String> wrapMTextLine(String line, double width, double Function(String) measure) {
+    if (line.trim().isEmpty || measure(line) <= width) return [line];
+    final out = <String>[];
+    var cur = '';
+    void pushWord(String w) {
+      final cand = cur.isEmpty ? w : '$cur $w';
+      if (measure(cand) <= width) {
+        cur = cand;
+        return;
+      }
+      if (cur.isNotEmpty) out.add(cur);
+      cur = '';
+      if (measure(w) <= width) {
+        cur = w;
+        return;
+      }
+      for (final ch in w.runes.map(String.fromCharCode)) {
+        final c2 = cur + ch;
+        if (cur.isNotEmpty && measure(c2) > width) {
+          out.add(cur);
+          cur = ch;
+        } else {
+          cur = c2;
+        }
+      }
+    }
+
+    for (final w in line.split(' ')) {
+      if (w.isEmpty) continue;
+      pushWord(w);
+    }
+    if (cur.isNotEmpty) out.add(cur);
+    return out.isEmpty ? [line] : out;
+  }
+
   // 캐드 글자 높이는 대문자 높이. 나눔고딕은 글자 크기의 약 0.72
   static const _capRatio = 0.72;
 
@@ -520,8 +557,18 @@ class CadRenderer {
   }
 
   void _drawMText(ui.Canvas canvas, DwvMText t, ui.Color color, double ox, double oy) {
-    final lines = cleanText(t.text).split('\n');
     if (!(t.height > 0) || !t.height.isFinite) return;
+    var lines = cleanText(t.text).split('\n');
+    if (t.width > 0 && t.width.isFinite) {
+      // 글상자 폭이 있으면 캐드처럼 폭에 맞춰 줄을 바꾼다 (좁은 칸의 세로 글자)
+      double measure(String s) {
+        final p = _paragraph(s, t.height, color);
+        final w = p.maxIntrinsicWidth;
+        p.dispose();
+        return w;
+      }
+      lines = [for (final l in lines) ...wrapMTextLine(l, t.width * 1.02, measure)];
+    }
     final lh = t.height * 1.667 * t.lineSpacing;
     final total = t.height + (lines.length - 1) * lh;
     final a = t.attachment.clamp(1, 9) - 1;
