@@ -1,0 +1,39 @@
+# 장애물 없는 생활환경(BF) 인증 해설서
+# 번호가 "1. 매개시설 > 1.1 접근로 > 1.1.1 …" 모양이라고 보고 만든 처음 설정.
+# 실제 PDF를 받아 변환 점검표(report.md)를 보고 맞춘다.
+
+id = "bf"
+name = "BF 인증 해설서"
+publisher = "보건복지부 · 국토교통부"
+page_offset = 0
+skip_pages = ""
+# PART 1 의 "인증평가 항목" 요약표(32~41쪽)는 항목 번호만 잔뜩 있어서 제목으로 나누지 않음
+no_heading_pages = "32-41"
+# 쪽 오른쪽 옆에 세로로 찍힌 "인증기준 - 건축물 …", "1.1 접근로 1 매개시설" 버림
+margin_right = 0.1
+drop_patterns = ['^\s*-?\s*\d{1,4}\s*-?\s*$', '^\s*\d{1,4}\s+\d{1,4}\s*$', '^인증기준\s*-\s*건축물']
+
+# 본문 속 "1. …" 목록을 제목으로 잘못 잡지 않도록 글자 크기(min_size)와 길이(max_len)로 거름
+[[headings]]
+level = 1
+pattern = '(?P<no>제\s*\d+\s*[장편])\s*(?P<title>.*)'
+max_len = 40
+
+[[headings]]
+level = 3
+pattern = '(?P<no>\d{1,2}\.\d{1,2}\.\d{1,2})\.?\s+(?P<title>\S.*)'
+max_len = 50
+min_size = 1.0
+
+[[headings]]
+level = 2
+pattern = '(?P<no>\d{1,2}\.\d{1,2})\.?\s+(?P<title>\S.*)'
+max_len = 40
+min_size = 1.05
+
+[[headings]]
+level = 1
+pattern = '(?P<no>\d{1,2})\.\s+(?P<title>\S.*)'
+max_len = 30
+min_size = 1.2
+

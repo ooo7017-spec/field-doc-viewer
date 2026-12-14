@@ -13,6 +13,7 @@ import '../services/local_fs.dart';
 import '../services/nas_service.dart';
 import '../widgets/doc_pane.dart';
 import 'backup_screen.dart';
+import 'manual_screens.dart';
 import 'nas_settings_screen.dart';
 import 'open_helper.dart';
 
@@ -99,6 +100,10 @@ class _HomeScreenState extends State<HomeScreen> {
     setState(() {});
   }
 
+  Future<void> _openManuals() async {
+    await Navigator.of(context).push(MaterialPageRoute<void>(builder: (_) => const ManualSearchScreen()));
+  }
+
   Future<void> _openBackup() async {
     await Navigator.of(context).push(MaterialPageRoute(builder: (_) => const BackupScreen()));
     if (mounted) setState(() {});
@@ -142,6 +147,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 errorBuilder: (_, _, _) => const Text('ecoviewer', style: TextStyle(fontWeight: FontWeight.w700)),
               ),
         actions: [
+          IconButton(
+            tooltip: '해설서 찾기',
+            icon: const Icon(Icons.menu_book_outlined),
+            onPressed: _openManuals,
+          ),
           if (LocalFs.isWeb)
             IconButton(
               tooltip: '백업 · 이사',
@@ -718,6 +728,11 @@ class _WideHomeState extends State<_WideHome> {
           child: Row(children: [
             const SizedBox(width: 4),
             const Expanded(child: EcoViewerWordmark()),
+            IconButton(
+                tooltip: '해설서 찾기',
+                icon: const Icon(Icons.menu_book_outlined, size: 20),
+                onPressed: () => Navigator.of(context)
+                    .push(MaterialPageRoute<void>(builder: (_) => const ManualSearchScreen()))),
             IconButton(tooltip: '백업 · 이사', icon: const Icon(Icons.move_up_outlined, size: 20), onPressed: widget.onBackup),
             IconButton(tooltip: 'NAS 설정', icon: const Icon(Icons.settings_outlined, size: 20), onPressed: widget.onSettings),
             IconButton(

@@ -1,0 +1,33 @@
+# 녹색건축인증(G-SEED) 해설서
+# 번호가 "1. 토지이용 및 교통 > 1.1 기존대지의 생태학적 가치 > …" 모양이라고 보고 만든 처음 설정.
+# 실제 PDF를 받아 변환 점검표(report.md)를 보고 맞춘다.
+
+id = "gseed"
+name = "녹색건축인증(G-SEED) 해설서"
+publisher = "국토교통부 · 환경부"
+page_offset = 0
+skip_pages = ""
+
+# 본문 속 "1. …" 목록을 제목으로 잘못 잡지 않도록 글자 크기(min_size)와 길이(max_len)로 거름
+[[headings]]
+level = 1
+pattern = '(?P<no>제\s*\d+\s*[장편])\s*(?P<title>.*)'
+max_len = 40
+
+[[headings]]
+level = 3
+pattern = '(?P<no>\d{1,2}\.\d{1,2}\.\d{1,2})\.?\s+(?P<title>\S.*)'
+max_len = 50
+min_size = 1.0
+
+[[headings]]
+level = 2
+pattern = '(?P<no>\d{1,2}\.\d{1,2})\.?\s+(?P<title>\S.*)'
+max_len = 40
+min_size = 1.05
+
+[[headings]]
+level = 1
+pattern = '(?P<no>\d{1,2})\.\s+(?P<title>\S.*)'
+max_len = 30
+min_size = 1.2

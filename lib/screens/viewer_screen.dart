@@ -29,9 +29,12 @@ import '../widgets/share_button.dart';
 /// - 메모 모드: 한 페이지씩, 손가락 하나로 그리고 두 손가락으로 확대한다.
 /// - 메모는 기기에 자동 보관되어 같은 문서를 다시 열면 이어진다.
 class ViewerScreen extends StatefulWidget {
-  const ViewerScreen({super.key, required this.document, this.notice});
+  const ViewerScreen({super.key, required this.document, this.notice, this.initialPage});
 
   final OpenedDocument document;
+
+  /// 처음 열 쪽 (1부터). 해설서 원문 쪽 보기 등
+  final int? initialPage;
   final String? notice;
 
   @override
@@ -49,7 +52,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
   bool _memoMode = false;
   bool _unsavedCopy = false; // 사본으로 아직 저장 안 한 변경이 있는지
-  int _page = 1; // 1부터
+  late int _page = widget.initialPage ?? 1; // 1부터
   MemoTool _tool = MemoTool.pen;
   Color _color = penColors.first;
   final ShapeSettings _shape = ShapeSettings();
@@ -212,11 +215,12 @@ class _ViewerScreenState extends State<ViewerScreen> {
   Future<void> _place(MemoTool tool, Offset pos) async {
     final pageIndex = _page - 1;
     if (tool == MemoTool.pin) {
-      final text = await askMemoText(context, title: '위치 메모 ${_memo.allPins.length + 1}');
-      if (text == null || text.trim().isEmpty) return;
+      final r = await askMemoContent(context, title: '위치 메모 ${_memo.allPins.length + 1}');
+      if (r == null || (r.text.trim().isEmpty && r.images.isEmpty)) return;
+      final text = r.text;
       // 흰색·아주 밝은 색 핀은 도면에서 안 보이므로 빨강으로
       final pinColor = _color.computeLuminance() > 0.7 ? penColors.first : _color;
-      final pin = _memo.addPin(pageIndex, pos, text.trim(), pinColor);
+      final pin = _memo.addPin(pageIndex, pos, text.trim(), pinColor, images: r.images);
       _changed();
       _flash(pin.number);
     } else {
@@ -367,9 +371,12 @@ class _ViewerScreenState extends State<ViewerScreen> {
     if (!mounted) return;
     switch (action) {
       case PinAction.edit:
-        final text = await askMemoText(context, title: '위치 메모 ${pin.number} 수정', initial: pin.text);
-        if (text != null && text.trim().isNotEmpty && text.trim() != pin.text) {
-          _memo.editPin(pin, text.trim());
+        final r = await askMemoContent(context,
+            title: '위치 메모 ${pin.number} 수정', initial: pin.text, initialImages: pin.images);
+        if (r != null &&
+            (r.text.trim().isNotEmpty || r.images.isNotEmpty) &&
+            (r.text.trim() != pin.text || r.images.join('|') != pin.images.join('|'))) {
+          _memo.editPin(pin, r.text.trim(), images: r.images);
           _changed();
         }
       case PinAction.delete:

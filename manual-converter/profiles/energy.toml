@@ -1,0 +1,39 @@
+# 건축물의 에너지절약설계기준 해설서
+# 이 파일만 고치면 같은 변환기로 다른 판(버전)도 변환된다.
+# 새 판이 나오면: 이 파일을 그대로 쓰고 --edition 만 바꿔서 변환 → 앱에서 판을 골라 봄.
+# 모양이 크게 바뀐 판이면 이 파일을 energy_2025.toml 처럼 복사해서 고친다.
+
+id = "energy"
+name = "에너지절약설계기준 해설서"
+publisher = "국토교통부 · 한국에너지공단"
+
+# 표지·목차 등 앞쪽 쪽 수 (원문 쪽 번호 = PDF 쪽 - page_offset). 실제 PDF 보고 맞춤
+page_offset = 0
+skip_pages = ""
+
+# 장 > 절 > 조 > 해설
+[[headings]]
+level = 1
+pattern = '(?P<no>제\s*\d+\s*장)\s*(?P<title>.*)'
+max_len = 40
+
+[[headings]]
+level = 2
+pattern = '(?P<no>제\s*\d+\s*절)\s*(?P<title>.*)'
+max_len = 40
+
+[[headings]]
+level = 3
+# "제2조(건축물의 열손실방지 등) ① …" 처럼 조문 첫 줄이 길어도 조로 잡음
+pattern = '(?P<no>제\s*\d+\s*조(?:의\s*\d+)?)\s*(?P<title>[(（][^)）]*[)）]).*'
+max_len = 400
+
+[[headings]]
+level = 3
+pattern = '(?P<no>\[?별표\s*\d+\]?)\s*(?P<title>.*)'
+max_len = 60
+
+[[headings]]
+level = 3
+pattern = '(?P<no>\[?별지\s*(?:제\s*)?\d+\s*호\s*서식\]?)\s*(?P<title>.*)'
+max_len = 60

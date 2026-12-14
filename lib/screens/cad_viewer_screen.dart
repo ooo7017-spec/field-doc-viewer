@@ -20,7 +20,8 @@ import '../services/cad_memo_store.dart';
 import '../services/nas_service.dart';
 import '../widgets/cad_memo_painter.dart';
 import '../widgets/color_palette.dart';
-import '../widgets/pin_widgets.dart' show askMemoText;
+import '../widgets/memo_images.dart';
+import '../widgets/pin_widgets.dart' show askMemoText, askMemoContent;
 import '../widgets/save_copy_sheet.dart';
 import '../widgets/shape_options.dart';
 import '../widgets/measure_delete_dialog.dart';
@@ -886,11 +887,17 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
         _addMeasurePoint(w);
       case _Tool.pin:
         final w = _x.toWorld(p);
-        final text = await askMemoText(context, title: '위치 메모 ${_memo.nextPinNumber}');
-        if (text == null || text.trim().isEmpty || !mounted) return;
+        final r = await askMemoContent(context, title: '위치 메모 ${_memo.nextPinNumber}');
+        if (r == null || (r.text.trim().isEmpty && r.images.isEmpty) || !mounted) return;
         _pushUndo();
         _memo.add(CadItem(
-            id: CadItem.newId(), kind: CadItemKind.pin, points: [w], color: _color, text: text.trim(), number: _memo.nextPinNumber));
+            id: CadItem.newId(),
+            kind: CadItemKind.pin,
+            points: [w],
+            color: _color,
+            text: r.text.trim(),
+            number: _memo.nextPinNumber,
+            images: r.images));
         _changed();
       case _Tool.text:
         final w = _x.toWorld(p);
@@ -987,7 +994,15 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
         ]),
         content: ConstrainedBox(
           constraints: const BoxConstraints(maxHeight: 320),
-          child: SingleChildScrollView(child: SelectableText(pin.text, style: const TextStyle(fontSize: 17, height: 1.5))),
+          child: SingleChildScrollView(
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              SelectableText(pin.text, style: const TextStyle(fontSize: 17, height: 1.5)),
+              if (pin.images.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                MemoImageStrip(images: pin.images, height: 110),
+              ],
+            ]),
+          ),
         ),
         actions: [
           TextButton(onPressed: () => Navigator.pop(ctx, 'delete'), child: const Text('삭제', style: TextStyle(color: Color(0xFFB3261E)))),
@@ -1002,13 +1017,20 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
       _memo.remove(pin);
       _changed();
     } else if (act == 'edit') {
-      final t = await askMemoText(context, title: '위치 메모 ${pin.number}', initial: pin.text);
-      if (t == null || t.trim().isEmpty || !mounted) return;
+      final r = await askMemoContent(context, title: '위치 메모 ${pin.number}', initial: pin.text, initialImages: pin.images);
+      if (r == null || (r.text.trim().isEmpty && r.images.isEmpty) || !mounted) return;
+      final t = r.text;
       _pushUndo();
       // 다른 기기와 합칠 때 새 내용이 이기도록 새 번호로 바꿔 넣는다
       _memo.remove(pin);
       _memo.add(CadItem(
-          id: CadItem.newId(), kind: CadItemKind.pin, points: pin.points, color: pin.color, text: t.trim(), number: pin.number));
+          id: CadItem.newId(),
+          kind: CadItemKind.pin,
+          points: pin.points,
+          color: pin.color,
+          text: t.trim(),
+          number: pin.number,
+          images: r.images));
       _changed();
     }
   }

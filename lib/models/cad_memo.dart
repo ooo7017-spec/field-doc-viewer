@@ -20,6 +20,7 @@ class CadItem {
     this.shape,
     this.fill,
     DateTime? created,
+    this.images = const [],
   }) : created = created ?? DateTime.now();
 
   /// 기기 간에 합칠 때 쓰는 고유 번호
@@ -44,6 +45,9 @@ class CadItem {
   final Color? fill;
   final DateTime created;
 
+  /// 핀에 붙인 그림 (해설서에서 넣은 그림 등). 앱 폴더 안 파일 경로
+  final List<String> images;
+
   static final _rand = math.Random();
   static String newId() =>
       '${DateTime.now().microsecondsSinceEpoch.toRadixString(36)}${_rand.nextInt(1 << 30).toRadixString(36)}';
@@ -59,6 +63,7 @@ class CadItem {
         if (shape != null) 'sk': shape!.name,
         if (fill != null) 'f': fill!.toARGB32(),
         'd': created.toIso8601String(),
+        if (images.isNotEmpty) 'im': images,
       };
 
   static double _r(double v) => double.parse(v.toStringAsFixed(3));
@@ -76,6 +81,7 @@ class CadItem {
       shape: j['sk'] == null ? null : ShapeKind.values.byName(j['sk'] as String),
       fill: j['f'] == null ? null : Color(j['f'] as int),
       created: DateTime.tryParse(j['d'] as String? ?? ''),
+      images: [for (final e in (j['im'] as List? ?? const [])) '$e'],
     );
   }
 }
