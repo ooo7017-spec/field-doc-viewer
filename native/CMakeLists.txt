@@ -19,7 +19,8 @@ set(CMAKE_JOB_POOL_COMPILE dwg_compile)
 # LibreDWG: 읽기만, 정적 라이브러리로
 set(BUILD_SHARED_LIBS OFF CACHE BOOL "" FORCE)
 set(LIBREDWG_LIBONLY ON CACHE BOOL "" FORCE)
-set(LIBREDWG_DISABLE_WRITE ON CACHE BOOL "" FORCE)
+# DXF 읽기(in_dxf)가 쓰기 부품에 들어 있어서 켠다
+set(LIBREDWG_DISABLE_WRITE OFF CACHE BOOL "" FORCE)
 set(LIBREDWG_DISABLE_JSON ON CACHE BOOL "" FORCE)
 set(LIBREDWG_DISABLE_PLUGINS ON CACHE BOOL "" FORCE)
 set(ENABLE_LTO OFF CACHE BOOL "" FORCE)
@@ -29,8 +30,7 @@ set(HAVE_ICONV_H "" CACHE INTERNAL "")
 
 add_subdirectory(libredwg EXCLUDE_FROM_ALL)
 
-add_library(dwgview SHARED dwgview.c libredwg/programs/escape.c
-  libredwg/src/reedsolomon.c) # 읽기에도 필요 (쓰기 끄면 빠지므로 직접 넣음)
+add_library(dwgview SHARED dwgview.c libredwg/programs/escape.c)
 target_include_directories(dwgview PRIVATE
   libredwg/include
   libredwg/src

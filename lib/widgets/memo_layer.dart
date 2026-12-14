@@ -1,8 +1,10 @@
 import 'package:material_ui/material_ui.dart';
 
 import '../models/annotation.dart';
+import '../models/memo_shape.dart';
 import 'measure_draft.dart';
 import 'memo_painter.dart';
+import 'shape_options.dart';
 
 /// 메모 모드에서 페이지 위에 올라가는 입력 층.
 /// 손가락 하나: 그리기 / 손가락 둘: 확대·이동 (바깥의 InteractiveViewer가 처리)
@@ -17,7 +19,15 @@ class MemoLayer extends StatefulWidget {
     required this.onPlace,
     required this.draft,
     required this.onMeasureDone,
+    this.shape,
+    this.onMeasureTap,
   });
+
+  /// 치수 도구에서 이미 넣은 치수의 숫자를 눌렀을 때
+  final Future<void> Function(Measure m)? onMeasureTap;
+
+  /// 도형 도구 설정
+  final ShapeSettings? shape;
 
   final DocumentMemo memo;
   final int pageIndex;
@@ -41,7 +51,10 @@ class MemoLayer extends StatefulWidget {
 class _MemoLayerState extends State<MemoLayer> {
   final Set<int> _pointers = {};
   Stroke? _active;
+  ShapeNote? _shape;
   bool _addedThisDown = false;
+  Offset? _downAt;
+  bool _movedFar = false;
 
   Offset _norm(Offset local, Size size) => Offset(
         (local.dx / size.width).clamp(0.0, 1.0),
@@ -53,7 +66,10 @@ class _MemoLayerState extends State<MemoLayer> {
     final d = widget.draft;
     if (_pointers.length > 1) {
       // 두 손가락이면 확대·이동이므로 그리던 선·방금 찍은 점은 취소
-      setState(() => _active = null);
+      setState(() {
+        _active = null;
+        _shape = null;
+      });
       if (_addedThisDown && d.points.isNotEmpty) {
         d.points.removeLast();
         d.dragging = false;
@@ -63,6 +79,8 @@ class _MemoLayerState extends State<MemoLayer> {
       return;
     }
     final pt = _norm(e.localPosition, size);
+    _downAt = e.localPosition;
+    _movedFar = false;
     switch (widget.tool) {
       case MemoTool.measure:
         d.points.add(pt);
@@ -78,6 +96,16 @@ class _MemoLayerState extends State<MemoLayer> {
               highlighter: hl,
               points: [pt],
             ));
+      case MemoTool.shape:
+        final st = widget.shape ?? ShapeSettings();
+        setState(() => _shape = ShapeNote(
+              kind: st.kind,
+              a: pt,
+              b: pt,
+              color: widget.color,
+              fill: st.fillWithAlpha,
+              width: shapeWidthsPx[st.width] * 0.00117,
+            ));
       case MemoTool.eraser:
         if (widget.memo.eraseAt(widget.pageIndex, pt)) widget.onChanged();
       case MemoTool.text:
@@ -89,12 +117,18 @@ class _MemoLayerState extends State<MemoLayer> {
   void _move(PointerMoveEvent e, Size size) {
     if (_pointers.length != 1) return;
     final pt = _norm(e.localPosition, size);
+    if (_downAt != null && (e.localPosition - _downAt!).distance > 12) _movedFar = true;
     if (widget.tool == MemoTool.measure) {
       final d = widget.draft;
       if (d.dragging && d.points.isNotEmpty) {
         d.points[d.points.length - 1] = pt;
         d.changed();
       }
+      return;
+    }
+    final sh = _shape;
+    if (sh != null) {
+      setState(() => _shape = ShapeNote(kind: sh.kind, a: sh.a, b: pt, color: sh.color, fill: sh.fill, width: sh.width));
       return;
     }
     if (_active != null) {
@@ -113,6 +147,16 @@ class _MemoLayerState extends State<MemoLayer> {
       if (!_addedThisDown) return;
       _addedThisDown = false;
       d.dragging = false;
+      // 처음 점을 찍으려던 게 아니라 넣은 치수의 숫자를 누른 것이면 그 치수를 고른다
+      if (!_movedFar && d.points.length == 1 && widget.onMeasureTap != null) {
+        final hit = widget.memo.measureLabelAt(widget.pageIndex, _norm(e.localPosition, size), size);
+        if (hit != null) {
+          d.points.clear();
+          d.changed();
+          await widget.onMeasureTap!(hit);
+          return;
+        }
+      }
       final pts = d.points;
       final need = d.mode.pointCount;
       var done = need != null && pts.length >= need;
@@ -130,6 +174,16 @@ class _MemoLayerState extends State<MemoLayer> {
         final copy = List<Offset>.of(pts);
         d.clear();
         await widget.onMeasureDone(d.mode, copy);
+      }
+      return;
+    }
+    final sh = _shape;
+    if (sh != null) {
+      final w = (sh.b.dx - sh.a.dx).abs() * size.width, h = (sh.b.dy - sh.a.dy).abs() * size.height;
+      setState(() => _shape = null);
+      if (w > 4 || h > 4) {
+        widget.memo.addShape(widget.pageIndex, sh);
+        widget.onChanged();
       }
       return;
     }
@@ -153,7 +207,10 @@ class _MemoLayerState extends State<MemoLayer> {
         onPointerUp: (e) => _up(e, size),
         onPointerCancel: (e) {
           _pointers.remove(e.pointer);
-          setState(() => _active = null);
+          setState(() {
+            _active = null;
+            _shape = null;
+          });
           if (_addedThisDown && widget.draft.points.isNotEmpty) {
             widget.draft.points.removeLast();
             widget.draft.dragging = false;
@@ -166,6 +223,7 @@ class _MemoLayerState extends State<MemoLayer> {
           painter: MemoPainter(
             widget.memo.pageIfAny(widget.pageIndex),
             active: _active,
+            activeShape: _shape,
             draft: widget.tool == MemoTool.measure ? widget.draft : null,
             draftColor: widget.color,
             repaint: widget.draft,

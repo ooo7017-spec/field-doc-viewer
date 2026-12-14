@@ -43,14 +43,15 @@ class _StartupError extends StatelessWidget {
 class FieldDocApp extends StatelessWidget {
   const FieldDocApp({super.key});
 
-  static const brand = Color(0xFF1F5FD1);
+  // ecoviewer 브랜드 색 (아이콘과 같은 파랑)
+  static const brand = Color(0xFF185FA5);
 
   @override
   Widget build(BuildContext context) {
     final scheme = ColorScheme.fromSeed(seedColor: brand, primary: brand);
     return MaterialApp(
-      // 웹 사이트 이름은 EcoViewer, 안드로이드 앱 이름은 그대로
-      title: LocalFs.isWeb ? 'EcoViewer' : '현장 문서',
+      // 웹 사이트 이름은 EcoViewer, 안드로이드 앱 이름은 ecoviewer
+      title: LocalFs.isWeb ? 'EcoViewer' : 'ecoviewer',
       debugShowCheckedModeBanner: false,
       theme: ThemeData(
         colorScheme: scheme,

@@ -3,21 +3,23 @@ import 'dart:ui' show PointMode;
 import 'package:material_ui/material_ui.dart';
 
 import '../models/annotation.dart';
+import '../models/memo_shape.dart';
 import 'measure_draft.dart';
 
 /// 페이지 위에 메모(선, 형광펜, 글자)를 그린다.
 /// 화면 표시와 사진 사본 만들기에 같이 쓴다.
 class MemoPainter extends CustomPainter {
-  MemoPainter(this.memo, {this.active, this.draft, this.draftColor = const Color(0xFFD63B1F), super.repaint});
+  MemoPainter(this.memo, {this.active, this.activeShape, this.draft, this.draftColor = const Color(0xFFD63B1F), super.repaint});
 
   final PageMemo? memo;
   final Stroke? active;
+  final ShapeNote? activeShape;
   final MeasureDraft? draft;
   final Color draftColor;
 
   @override
   void paint(Canvas canvas, Size size) {
-    paintMemo(canvas, size, memo, active: active);
+    paintMemo(canvas, size, memo, active: active, activeShape: activeShape);
     final d = draft;
     if (d != null && d.points.isNotEmpty) paintDraft(canvas, size, d, draftColor, memo?.scale);
   }
@@ -26,7 +28,10 @@ class MemoPainter extends CustomPainter {
   bool shouldRepaint(covariant MemoPainter old) => true;
 }
 
-void paintMemo(Canvas canvas, Size size, PageMemo? memo, {Stroke? active, bool withPins = false}) {
+void paintMemo(Canvas canvas, Size size, PageMemo? memo, {Stroke? active, ShapeNote? activeShape, bool withPins = false}) {
+  for (final sh in [...?memo?.shapes, ?activeShape]) {
+    paintShapeNote(canvas, size, sh);
+  }
   final strokes = [...?memo?.strokes, ?active];
   for (final s in strokes) {
     _paintStroke(canvas, size, s);
@@ -205,4 +210,9 @@ void paintDraft(Canvas canvas, Size size, MeasureDraft d, Color color, PageScale
     final m = Measure(kind: d.mode.kind!, points: d.points, color: c);
     paintMeasureLabel(canvas, size, (pts[0] + pts[1]) / 2, MeasureMath.label(m, size.height / size.width, scale), c);
   }
+}
+
+void paintShapeNote(Canvas canvas, Size size, ShapeNote sh) {
+  Offset px(Offset o) => Offset(o.dx * size.width, o.dy * size.height);
+  paintShape(canvas, sh.kind, px(sh.a), px(sh.b), sh.color, sh.fill, sh.width * size.width);
 }

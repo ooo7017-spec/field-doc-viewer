@@ -129,7 +129,7 @@ class OpenHelper {
   }
 
   /// 기기 파일 고르기.
-  static const _deviceExts = ['pdf', 'dwg', 'jpg', 'jpeg', 'png', 'webp', 'txt', 'csv', 'log', 'md', 'ini', 'json', 'xml', 'lsp', 'scr', 'xlsx', 'xlsm', 'hwp', 'hwpx', 'docx', 'pptx'];
+  static const _deviceExts = ['pdf', 'dwg', 'dxf', 'jpg', 'jpeg', 'png', 'webp', 'gif', 'bmp', 'heic', 'heif', 'tif', 'tiff', 'txt', 'csv', 'log', 'md', 'ini', 'json', 'xml', 'lsp', 'scr', 'xlsx', 'xlsm', 'hwp', 'hwpx', 'docx', 'pptx'];
 
   static Future<void> pickFromDevice(BuildContext context) async {
     // 웹(아이폰): 확장자 제한을 걸면 DWG가 회색으로 막히는 경우가 있어 모든 파일을 보여준다.
@@ -225,8 +225,8 @@ class OpenHelper {
     await Navigator.of(context).push(MaterialPageRoute(builder: page));
   }
 
-  /// 앱 안 캐드 뷰어로 여는 파일 (DXF는 아직 PDF 흐름)
-  static bool isCadFile(String name) => p.extension(name).toLowerCase() == '.dwg';
+  /// 앱 안 캐드 뷰어로 여는 파일
+  static bool isCadFile(String name) => const {'.dwg', '.dxf'}.contains(p.extension(name).toLowerCase());
 
   /// 앱 안 엑셀 보기로 여는 파일 (옛날 .xls는 아직 PDF 흐름)
   /// 앱 안 한글 보기로 여는 파일

@@ -26,6 +26,10 @@ class HwpxReader {
       throw const FormatException('한글(HWPX) 파일을 열 수 없어요. 손상된 파일일 수 있어요.');
     }
     final r = HwpxReader._(zip);
+    // 암호 건 HWPX는 본문이 암호화되어 manifest에 암호 정보가 들어 있다
+    if (r._text('META-INF/manifest.xml')?.contains('encryption-data') ?? false) {
+      throw const FormatException('암호가 걸린 한글 문서는 아직 열 수 없어요. 한글에서 암호를 풀고 저장해 주세요.');
+    }
     r._header();
     r._manifest();
     final sections = zip.files

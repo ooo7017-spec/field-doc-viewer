@@ -897,7 +897,20 @@ dv_export (const char *path, uint8_t **out, uint32_t *out_len)
   *out_len = 0;
   memset (&dwg, 0, sizeof (dwg));
   dwg.opts = 0;
-  err = dwg_read_file (path, &dwg);
+  /* DWG는 "AC10xx"로 시작한다. 그 밖(글자·이진 DXF)은 DXF로 읽는다 */
+  {
+    char sig[2] = { 0, 0 };
+    FILE *f = fopen (path, "rb");
+    if (!f)
+      return -4;
+    if (fread (sig, 1, 2, f) != 2)
+      sig[0] = 0;
+    fclose (f);
+    if (sig[0] == 'A' && sig[1] == 'C')
+      err = dwg_read_file (path, &dwg);
+    else
+      err = dxf_read_file (path, &dwg);
+  }
   if (err >= DWG_ERR_CRITICAL)
     {
       dwg_free (&dwg);

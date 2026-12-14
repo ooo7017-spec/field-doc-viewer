@@ -95,3 +95,10 @@ GitHub 저장소 → Settings → Secrets and variables → Actions → **New re
 앱에서 PDF가 없는 DWG를 누르면 [PDF로 변환]이 나온다. 앱은 NAS 공유 폴더의 `.현장문서_PDF요청` 폴더에 요청을 남기고,
 사무실 PC(ZWCAD 설치)의 변환기가 그 도면만 PDF로 만들어 같은 폴더에 저장한다. 설치 방법은 `pc-converter/설치안내.txt`.
 설치 묶음은 빌드 결과물 `office-pc-pdf-converter`에 들어 있다.
+
+## 브랜드 (ecoviewer, 가칭)
+
+- 앱 이름: `ecoviewer` (안드로이드 `AndroidManifest.xml`, iOS `Info.plist`, `lib/main.dart`)
+- 로고·아이콘 원본: `assets/brand/` (SVG 원본, 홈 화면 상단 로고 `logo_horizontal.png`)
+- 앱 아이콘 원본: `assets/icon/` (`icon_square.png`는 iOS·구형 안드로이드, `icon_fg.png`는 적응형 아이콘 전경, 배경색 `#0C447C`)
+- 아이콘을 바꾼 뒤에는 `dart run flutter_launcher_icons`로 각 크기 파일을 다시 만듭니다.

@@ -133,7 +133,14 @@ class _HomeScreenState extends State<HomeScreen> {
     }
     return Scaffold(
       appBar: AppBar(
-        title: Text(LocalFs.isWeb ? 'EcoViewer' : '현장 문서', style: const TextStyle(fontWeight: FontWeight.w700)),
+        title: LocalFs.isWeb
+            ? const Text('EcoViewer', style: TextStyle(fontWeight: FontWeight.w700))
+            : Image.asset(
+                'assets/brand/logo_horizontal.png',
+                height: 32,
+                semanticLabel: 'ecoviewer',
+                errorBuilder: (_, _, _) => const Text('ecoviewer', style: TextStyle(fontWeight: FontWeight.w700)),
+              ),
         actions: [
           if (LocalFs.isWeb)
             IconButton(
