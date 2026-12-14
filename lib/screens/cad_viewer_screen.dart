@@ -10,6 +10,7 @@ import '../cad/cad_render.dart';
 import '../cad/dwv.dart';
 import '../models/file_item.dart';
 import '../services/nas_service.dart';
+import '../widgets/cad_measure.dart';
 
 /// DWG 도면 보기 (확대·이동, 외부참조, 모델/배치 탭).
 class CadViewerScreen extends StatefulWidget {
@@ -57,6 +58,15 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
   double _startS = 1;
   Offset _startFocal = Offset.zero;
   double _startTx = 0, _startTy = 0;
+
+  // ───── 치수 재기 ─────
+  bool _measuring = false;
+  CadMeasureKind _mKind = CadMeasureKind.distance;
+  final List<Offset> _draft = []; // 찍고 있는 점 (그림 좌표)
+  final Map<int, List<CadMeasure>> _measures = {}; // 탭별로 잰 치수
+  List<({Rect rect, double k})> _viewports = const []; // 지금 배치의 뷰포트
+  ({List<Offset> list, int index})? _drag; // 손가락으로 옮기는 점
+  Offset _downAt = Offset.zero; // 손가락이 처음 닿은 곳 (끌기 시작은 조금 움직인 뒤라서)
 
   @override
   void initState() {
@@ -121,6 +131,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
     final r = CadRenderer(doc, dark: _dark, hiddenLayers: {..._hidden});
     _renderer = r;
     if (_tab < 0) {
+      _viewports = const [];
       final mb = doc.drawing.modelBlock;
       final b = r.boundsOf(doc, mb);
       if (b == null) {
@@ -134,6 +145,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
       final l = _layouts[_tab];
       final paper = r.layoutPaperRect(l) ?? const Rect.fromLTWH(0, 0, 420, 297);
       _view = _CadView(r.layoutPicture(l), paper, paper);
+      _viewports = r.layoutViewports(l);
     }
   }
 
@@ -169,6 +181,8 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
     if (t == _tab) return;
     setState(() {
       _tab = t;
+      _draft.clear();
+      _drag = null;
       _rebuild();
       _fitPending = true;
     });
@@ -182,6 +196,12 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
         title: Text(widget.document.displayName, overflow: TextOverflow.ellipsis),
         actions: [
           if (_doc != null) ...[
+            IconButton(
+              tooltip: '치수 재기',
+              isSelected: _measuring,
+              icon: const Icon(Icons.straighten),
+              onPressed: _toggleMeasure,
+            ),
             IconButton(
               tooltip: '전체 보기',
               icon: const Icon(Icons.fit_screen),
@@ -216,6 +236,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
       body: Column(
         children: [
           Expanded(child: ColoredBox(color: bg, child: _body())),
+          if (_doc != null && _measuring) _measureBar(),
           if (_doc != null && _layouts.isNotEmpty) _tabs(),
         ],
       ),
@@ -260,21 +281,40 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
         }
       }
       return Listener(
+        onPointerDown: (e) => _downAt = e.localPosition,
         onPointerSignal: (e) {
           if (e is PointerScrollEvent) {
             _zoomAt(e.localPosition, e.scrollDelta.dy > 0 ? 1 / 1.2 : 1.2);
           }
         },
         child: GestureDetector(
-          onDoubleTapDown: (d) => _startFocal = d.localPosition,
-          onDoubleTap: () => _zoomAt(_startFocal, 2),
+          // 치수 재기 중에는 두 번 누르기 확대를 꺼서 한 번 누르기가 바로 점이 되게
+          onDoubleTapDown: _measuring ? null : (d) => _startFocal = d.localPosition,
+          onDoubleTap: _measuring ? null : () => _zoomAt(_startFocal, 2),
+          onTapUp: _measuring ? (d) => _tapPoint(d.localPosition) : null,
+          onScaleEnd: (_) {
+            if (_drag != null) setState(() => _drag = null);
+          },
           onScaleStart: (d) {
+            if (_measuring && d.pointerCount <= 1) {
+              final hit = _hitPoint(_downAt);
+              if (hit != null) {
+                setState(() => _drag = hit);
+                return;
+              }
+            }
+            _drag = null;
             _startS = _s;
             _startFocal = d.localFocalPoint;
             _startTx = _tx;
             _startTy = _ty;
           },
           onScaleUpdate: (d) {
+            final g = _drag;
+            if (g != null) {
+              setState(() => g.list[g.index] = _toPic(d.localFocalPoint));
+              return;
+            }
             final ns = (_startS * d.scale).clamp(1e-9, 1e9);
             final k = ns / _startS;
             setState(() {
@@ -287,10 +327,177 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
           child: CustomPaint(
             size: size,
             painter: _CadPainter(v.picture, _s, _tx, _ty),
+            foregroundPainter: _measuring || (_measures[_tab]?.isNotEmpty ?? false)
+                ? CadMeasurePainter(
+                    measures: _measures[_tab] ?? const [],
+                    draft: _measuring ? _draft : const [],
+                    draftKind: _mKind,
+                    s: _s,
+                    tx: _tx,
+                    ty: _ty,
+                    labelOf: (m) => CadMeasureMath.label(m, _scaleFor(m.points)),
+                    color: _dark ? const Color(0xFFFFD43B) : const Color(0xFFE03131),
+                    dragging: _drag == null ? null : _drag!.list[_drag!.index],
+                  )
+                : null,
           ),
         ),
       );
     });
+  }
+
+  // ───────────── 치수 재기 ─────────────
+
+  void _toggleMeasure() {
+    setState(() {
+      _measuring = !_measuring;
+      _draft.clear();
+      _drag = null;
+    });
+  }
+
+  /// 화면 좌표 → 그림 좌표 (화면 = (x*s + tx, -y*s + ty))
+  Offset _toPic(Offset p) => Offset((p.dx - _tx) / _s, -(p.dy - _ty) / _s);
+  Offset _toScreen(Offset p) => Offset(p.dx * _s + _tx, -p.dy * _s + _ty);
+
+  /// 모델 화면은 도면 단위 그대로. 배치 화면은 점들이 한 뷰포트 안이면 그 뷰포트 배율로 나눠 실제 길이로
+  CadScale _scaleFor(List<Offset> pts) {
+    if (_tab < 0) return (factor: 1, paper: false);
+    for (final v in _viewports) {
+      if (pts.every((p) => v.rect.contains(p))) return (factor: 1 / v.k, paper: false);
+    }
+    return (factor: 1, paper: true);
+  }
+
+  /// 손가락 아래(가까이) 있는 점: 찍고 있는 점 먼저, 그다음 잰 치수의 점
+  ({List<Offset> list, int index})? _hitPoint(Offset screen) {
+    const r = 28.0;
+    ({List<Offset> list, int index})? best;
+    var bestD = r;
+    void look(List<Offset> list) {
+      for (var i = 0; i < list.length; i++) {
+        final d = (_toScreen(list[i]) - screen).distance;
+        if (d < bestD) {
+          bestD = d;
+          best = (list: list, index: i);
+        }
+      }
+    }
+
+    look(_draft);
+    if (best != null) return best;
+    for (final m in (_measures[_tab] ?? const <CadMeasure>[]).reversed) {
+      look(m.points);
+    }
+    return best;
+  }
+
+  void _tapPoint(Offset screen) {
+    final p = _toPic(screen);
+    setState(() {
+      if (_mKind == CadMeasureKind.area) {
+        // 첫 점을 다시 누르면 면적 완료
+        if (_draft.length >= 3 && (_toScreen(_draft.first) - screen).distance < 24) {
+          _finishArea();
+          return;
+        }
+        _draft.add(p);
+        return;
+      }
+      _draft.add(p);
+      if (_draft.length == 2) {
+        (_measures[_tab] ??= []).add(CadMeasure(CadMeasureKind.distance, List.of(_draft)));
+        _draft.clear();
+      }
+    });
+  }
+
+  void _finishArea() {
+    if (_draft.length < 3) return;
+    (_measures[_tab] ??= []).add(CadMeasure(CadMeasureKind.area, List.of(_draft)));
+    _draft.clear();
+  }
+
+  void _undoMeasure() {
+    setState(() {
+      _drag = null;
+      if (_draft.isNotEmpty) {
+        _draft.removeLast();
+      } else {
+        final list = _measures[_tab];
+        if (list != null && list.isNotEmpty) list.removeLast();
+      }
+    });
+  }
+
+  Widget _measureBar() {
+    final list = _measures[_tab] ?? const <CadMeasure>[];
+    final last = list.isEmpty ? null : list.last;
+    final note = _tab < 0
+        ? '도면 단위를 mm로 보고 계산해요. 찍은 점은 끌어서 옮길 수 있어요.'
+        : '배치: 뷰포트 안은 실제 길이, 밖은 용지 길이. 찍은 점은 끌어서 옮길 수 있어요.';
+    return Material(
+      color: Colors.white,
+      elevation: 6,
+      child: SafeArea(
+        top: false,
+        bottom: _layouts.isEmpty,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 8, 8),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Wrap(spacing: 8, runSpacing: 6, crossAxisAlignment: WrapCrossAlignment.center, children: [
+                SegmentedButton<CadMeasureKind>(
+                  showSelectedIcon: false,
+                  segments: [
+                    for (final k in CadMeasureKind.values) ButtonSegment(value: k, label: Text(k.label)),
+                  ],
+                  selected: {_mKind},
+                  onSelectionChanged: (s) => setState(() {
+                    _mKind = s.first;
+                    _draft.clear();
+                  }),
+                ),
+                if (last != null)
+                  Text(
+                    '마지막: ${CadMeasureMath.label(last, _scaleFor(last.points))}',
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w700),
+                  ),
+              ]),
+              const SizedBox(height: 4),
+              Row(children: [
+                Expanded(
+                  child: Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    Text(_mKind.hint(_draft.length), style: const TextStyle(fontSize: 13, color: Color(0xFF3D4A57))),
+                    Text(note, style: const TextStyle(fontSize: 11, color: Color(0xFF7A8794))),
+                  ]),
+                ),
+                if (_mKind == CadMeasureKind.area && _draft.length >= 3)
+                  FilledButton.tonal(onPressed: () => setState(_finishArea), child: const Text('면적 완료')),
+                IconButton(
+                  tooltip: '되돌리기',
+                  icon: const Icon(Icons.undo),
+                  onPressed: _draft.isEmpty && list.isEmpty ? null : _undoMeasure,
+                ),
+                TextButton(
+                  onPressed: _draft.isEmpty && list.isEmpty
+                      ? null
+                      : () => setState(() {
+                            _draft.clear();
+                            _drag = null;
+                            _measures.remove(_tab);
+                          }),
+                  child: const Text('모두 지우기'),
+                ),
+                TextButton(onPressed: _toggleMeasure, child: const Text('끝내기')),
+              ]),
+            ],
+          ),
+        ),
+      ),
+    );
   }
 
   Widget _tabs() {
