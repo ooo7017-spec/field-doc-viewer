@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -164,13 +165,44 @@ class WebDavClient {
     await LocalFs.rename(part, savePath);
   }
 
+  /// 웹에서 받는 중 이만큼 아무 진전이 없으면 멈춘 것으로 보고 끊는다.
+  static const stallLimit = Duration(seconds: 30);
+
   /// 웹: 파일 경로로 바로 받을 수 없어 메모리로 받은 뒤 브라우저 저장소에 넣는다.
+  ///
+  /// 브라우저 쪽 dio는 "연결 + 받기" 전체에 시간 제한을 걸어서(약 2분) 큰 PDF를 느린 망에서
+  /// 받으면 중간에 끊긴다. 그래서 전체 제한은 넉넉히 두고, 대신 [stallLimit] 동안 새 데이터가
+  /// 안 오면(다 받은 듯 보이는데 끝나지 않는 경우 포함) 직접 끊는다.
   Future<void> _downloadWeb(String path, String savePath, void Function(int, int)? onProgress) async {
-    final r = await _dio.getUri<List<int>>(
-      uriFor(path),
-      options: Options(responseType: ResponseType.bytes),
-      onReceiveProgress: onProgress,
-    );
+    final cancel = CancelToken();
+    var stalled = false;
+    Timer? watchdog;
+    void arm() {
+      watchdog?.cancel();
+      watchdog = Timer(stallLimit, () {
+        stalled = true;
+        cancel.cancel('stalled');
+      });
+    }
+
+    arm();
+    Response<List<int>> r;
+    try {
+      r = await _dio.getUri<List<int>>(
+        uriFor(path),
+        cancelToken: cancel,
+        options: Options(responseType: ResponseType.bytes, receiveTimeout: const Duration(minutes: 30)),
+        onReceiveProgress: (count, total) {
+          arm();
+          onProgress?.call(count, total);
+        },
+      );
+    } on DioException catch (e) {
+      if (stalled || CancelToken.isCancel(e)) throw DavStalledException();
+      rethrow;
+    } finally {
+      watchdog?.cancel();
+    }
     if ((r.statusCode ?? 0) >= 300) throw DavHttpException(r.statusCode ?? 0, path);
     final data = r.data ?? const <int>[];
     // 브라우저가 압축을 풀면 길이가 달라질 수 있어 "모자란" 경우만 실패로 본다
@@ -238,4 +270,10 @@ class DavHttpException implements Exception {
 class DavIncompleteException implements Exception {
   @override
   String toString() => 'download incomplete';
+}
+
+/// 받는 도중 NAS(또는 중계) 응답이 한동안 멈춤
+class DavStalledException implements Exception {
+  @override
+  String toString() => 'download stalled';
 }

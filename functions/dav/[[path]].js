@@ -63,6 +63,9 @@ export async function onRequest({ request }) {
   const dest = `${t.url.protocol}//${t.url.host}${base}/${raw}`;
 
   const headers = new Headers();
+  // 압축하지 말고 원래 크기 그대로 달라고 한다. (압축해서 오면 중계가 자동으로 풀어 주는데,
+  // 그때 NAS가 알려 준 길이(content-length)는 압축된 크기라 브라우저가 남은 데이터를 끝없이 기다린다)
+  headers.set('accept-encoding', 'identity');
   for (const k of PASS_REQUEST) {
     const v = request.headers.get(k);
     if (v) headers.set(k, v);
@@ -79,7 +82,10 @@ export async function onRequest({ request }) {
     return deny(502, 'NAS에 연결할 수 없어요: ' + (e && e.message ? e.message : e));
   }
   const out = new Headers({ 'cache-control': 'no-store' });
+  // 그래도 압축돼서 왔으면(이미 풀린 상태) 길이가 달라지므로 길이는 넘기지 않는다
+  const decoded = !!res.headers.get('content-encoding');
   for (const k of PASS_RESPONSE) {
+    if (decoded && k === 'content-length') continue;
     const v = res.headers.get(k);
     if (v) out.set(k, v);
   }
