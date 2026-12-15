@@ -1,11 +1,11 @@
-name: 시험판 (해설서 기능) — 원래 앱·웹과 따로
+name: 시험판 (해설서 + 화면 나눠 보기) — 원래 앱·웹과 따로
 
 # 이 브랜치의 새 기능을 원래 앱·웹에 넣기 전에 따로 써 보기 위한 빌드.
 # - 안드로이드: 앱 ID ...field_doc_viewer.test, 이름 "ecoviewer 시험판" → 원래 앱 옆에 따로 설치, 메모·설정도 따로
 # - 웹: Cloudflare 미리보기 주소(https://manual-test.<웹 주소>) → 원래 주소(ecoviewer.pages.dev)는 그대로
 on:
   push:
-    branches: [claude/project-thread-dsb84m]
+    branches: [claude/project-thread-dsb84m, claude/project-thread-bk0uwj]
   workflow_dispatch:
 
 concurrency:
@@ -118,6 +118,9 @@ jobs:
             exit 0
           fi
           printf "window.fdvSite = {\n  moveTo: '',\n  trusted: []\n};\n" > build/web/site.js
-          npx --yes wrangler@4 pages deploy build/web --project-name=ecoviewer --branch=manual-test --commit-dirty=true | tee deploy.log
+          # 해설서 시험판 가지는 manual-test, 화면 나눠 보기 시험판 가지(해설서 포함)는 split-test 주소로
+          ALIAS=manual-test
+          if [ "$GITHUB_REF_NAME" = "claude/project-thread-bk0uwj" ]; then ALIAS=split-test; fi
+          npx --yes wrangler@4 pages deploy build/web --project-name=ecoviewer --branch=$ALIAS --commit-dirty=true | tee deploy.log
           URL=$(grep -oE 'https://[a-z0-9.-]+\.pages\.dev' deploy.log | tail -1)
-          echo "::notice::시험판 웹 주소: https://manual-test.ecoviewer.pages.dev (이번 배포: $URL)"
+          echo "::notice::시험판 웹 주소: https://$ALIAS.ecoviewer.pages.dev (이번 배포: $URL)"
