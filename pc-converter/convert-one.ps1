@@ -743,6 +743,9 @@ try {
   }
 
   # ── 페이지마다 출력 ──
+  # 도곽 중 표준 크기(용지 x 축척)인 것의 용지: 표준 크기가 아닌 장도 이 용지로 맞춘다
+  $docPaper = $null
+  foreach ($pg in $pages) { if ($pg.Kind -eq 'frame') { $f0 = $pg.Frame; $docPaper = Find-PaperScale ($f0.MaxX - $f0.MinX) ($f0.MaxY - $f0.MinY); if ($docPaper) { break } } }
   $parts = @()
   $blankCount = 0
   $k = 0
@@ -779,7 +782,12 @@ try {
         $ps = Find-PaperScale $w $h
         $m = $null
         if ($ps) { $m = Select-Media $medias $ps.L $ps.S $land }
-        if (-not $m) { $ps = $null; $m = Select-Media $medias 841 594 $land }
+        if (-not $m) {
+          $ps = $null
+          # 표준 크기가 아닌 장은 같은 도면의 표준 도곽과 같은 용지에 맞춰 (페이지마다 종이 크기가 같게), 없으면 A1
+          if ($docPaper) { $m = Select-Media $medias $docPaper.L $docPaper.S $land }
+          if (-not $m) { $m = Select-Media $medias 841 594 $land }
+        }
         if ($m) { Invoke-Com { $l.CanonicalMediaName = $m.Name } | Out-Null; Invoke-Com { $l.PlotRotation = $(if ($m.Rotate) { 1 } else { 0 }) } | Out-Null }
         Invoke-Com { $l.PaperUnits = 1 } | Out-Null   # mm
         $w1 = Convert-ToPlotWin $f.MinX $f.MinY; $w2 = Convert-ToPlotWin $f.MaxX $f.MaxY
