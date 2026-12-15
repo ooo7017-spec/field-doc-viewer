@@ -139,6 +139,7 @@ class NasService {
         _ => 'NAS가 요청을 처리하지 못했어요 (코드 ${e.status}).',
       };
     }
+    if (e is DavStalledException) return '파일을 받다가 NAS 응답이 멈췄어요. 잠시 뒤 다시 열어 주세요.';
     if (e is DavIncompleteException) return '파일을 끝까지 받지 못했어요. 신호가 좋은 곳에서 다시 열어 주세요.';
     if (e is DioException) {
       final inner = e.error;

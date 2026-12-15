@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:typed_data';
 
@@ -10,6 +11,7 @@ import '../services/app_state.dart';
 import '../services/local_fs.dart';
 import '../services/nas_service.dart';
 import '../widgets/doc_pane.dart';
+import '../widgets/split_pane_scope.dart';
 import '../cad/dwg_reader.dart';
 import 'cad_viewer_screen.dart';
 import 'dwg_flow.dart';
@@ -216,7 +218,8 @@ class OpenHelper {
                           ? PptxViewerScreen(document: d)
                           : ViewerScreen(document: d, notice: notice);
     // 넓은 화면(PC 브라우저): 오른쪽 보기 칸에 연다
-    if (DocPane.active) {
+    // 단, 화면 나눠 보기 칸 안에서 연 파일은 그 칸에 연다
+    if (DocPane.active && !SplitPaneScope.inside(context)) {
       // 새로고침해도 이 파일을 다시 열어 주려고 기억
       AppState.instance.store.setUiString('pane.doc', jsonEncode(d.toJson()));
       DocPane.open(context, d.remotePath ?? d.localPath, page);
@@ -265,42 +268,87 @@ class OpenHelper {
   ///
   /// 대화상자는 맨 위(전체 화면) 층에 뜬다. 넓은 화면의 오른쪽 보기 칸(도면 → PDF로 보기)에서
   /// 부르면 [context]의 가까운 Navigator는 보기 칸의 것이라, 그걸로 닫으면 대화상자 대신
-  /// 도면 화면이 닫혀 "내려받는 중"에서 멈춘다. 그래서 대화상자를 올린 맨 위 Navigator로 닫는다.
+  /// 도면 화면이 닫힌다. 그래서 대화상자 자기 화면(route)을 찾아 그것만 닫는다.
+  ///
+  /// 받은 양(MB)을 보여주고, 오래 걸리면 "닫기"를 보여 줘서 창에 갇히지 않게 한다.
   static Future<T?> _withProgress<T>(
     BuildContext context,
     String title,
     Future<T> Function(void Function(int, int) progress) job,
   ) async {
     final value = ValueNotifier<double?>(null);
+    final status = ValueNotifier<String>('NAS에 연결하는 중…');
+    final canClose = ValueNotifier<bool>(false);
     // showDialog가 대화상자를 올리는 바로 그 Navigator (맨 위 층)
     final nav = Navigator.of(context, rootNavigator: true);
+    Route<dynamic>? route;
     var open = true;
+    var abandoned = false;
     void closeDialog() {
       if (!open) return;
       open = false;
-      if (nav.mounted) nav.pop();
+      if (!nav.mounted) return;
+      final r = route;
+      if (r == null || r.isCurrent) {
+        nav.pop();
+      } else if (r.isActive) {
+        nav.removeRoute(r);
+      }
     }
 
+    final closeLater = Timer(const Duration(seconds: 15), () => canClose.value = true);
     showDialog(
       context: context,
       barrierDismissible: false,
-      builder: (_) => AlertDialog(
-        title: Text(title, style: const TextStyle(fontSize: 16)),
-        content: ValueListenableBuilder<double?>(
-          valueListenable: value,
-          builder: (_, v, _) => LinearProgressIndicator(value: v),
-        ),
-      ),
+      builder: (c) {
+        route = ModalRoute.of(c);
+        return AlertDialog(
+          title: Text(title, style: const TextStyle(fontSize: 16)),
+          content: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+            ValueListenableBuilder<double?>(
+              valueListenable: value,
+              builder: (_, v, _) => LinearProgressIndicator(value: v),
+            ),
+            const SizedBox(height: 10),
+            ValueListenableBuilder<String>(
+              valueListenable: status,
+              builder: (_, t, _) => Text(t, style: const TextStyle(fontSize: 13, color: Color(0xFF5B6773))),
+            ),
+          ]),
+          actions: [
+            ValueListenableBuilder<bool>(
+              valueListenable: canClose,
+              builder: (_, show, _) => show
+                  ? TextButton(
+                      onPressed: () {
+                        abandoned = true;
+                        closeDialog();
+                      },
+                      child: const Text('닫기'),
+                    )
+                  : const SizedBox.shrink(),
+            ),
+          ],
+        );
+      },
     );
+    String mb(int n) => (n / 1024 / 1024).toStringAsFixed(1);
     try {
       final r = await job((count, total) {
-        if (total > 0) value.value = count / total;
+        if (total > 0) {
+          value.value = count / total;
+          status.value = count >= total ? '다 받았어요. 여는 중…' : '${mb(count)} / ${mb(total)} MB';
+        } else {
+          status.value = '${mb(count)} MB 받음';
+        }
       });
+      closeLater.cancel();
       closeDialog();
-      return r;
+      return abandoned ? null : r;
     } catch (e) {
+      closeLater.cancel();
       closeDialog();
-      if (context.mounted) {
+      if (!abandoned && context.mounted) {
         ScaffoldMessenger.of(context).showSnackBar(SnackBar(content: Text(e.toString())));
       }
       return null;
