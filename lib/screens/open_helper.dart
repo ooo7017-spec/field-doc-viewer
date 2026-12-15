@@ -11,6 +11,7 @@ import '../services/app_state.dart';
 import '../services/local_fs.dart';
 import '../services/nas_service.dart';
 import '../widgets/doc_pane.dart';
+import '../widgets/split_pane_scope.dart';
 import '../cad/dwg_reader.dart';
 import 'cad_viewer_screen.dart';
 import 'dwg_flow.dart';
@@ -217,7 +218,8 @@ class OpenHelper {
                           ? PptxViewerScreen(document: d)
                           : ViewerScreen(document: d, notice: notice);
     // 넓은 화면(PC 브라우저): 오른쪽 보기 칸에 연다
-    if (DocPane.active) {
+    // 단, 화면 나눠 보기 칸 안에서 연 파일은 그 칸에 연다
+    if (DocPane.active && !SplitPaneScope.inside(context)) {
       // 새로고침해도 이 파일을 다시 열어 주려고 기억
       AppState.instance.store.setUiString('pane.doc', jsonEncode(d.toJson()));
       DocPane.open(context, d.remotePath ?? d.localPath, page);

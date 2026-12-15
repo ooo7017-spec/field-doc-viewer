@@ -25,6 +25,7 @@ import '../widgets/save_copy_sheet.dart';
 import '../widgets/shape_options.dart';
 import '../widgets/measure_delete_dialog.dart';
 import '../widgets/share_button.dart';
+import '../widgets/split_pane_scope.dart';
 
 /// 메모·치수 도구
 enum _Tool { hand, distance, area, pin, text, pen, shape, eraser }
@@ -345,6 +346,11 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
     return LayoutBuilder(builder: (context, c) {
       final size = Size(c.maxWidth, c.maxHeight);
       if (size != _size || _fitPending) {
+        // 나눠 보기 칸: 경계선을 끌어 칸 크기가 바뀌면 보던 가운데를 그대로 칸 가운데에 둔다
+        if (!_fitPending && !_size.isEmpty && SplitPaneScope.inside(context)) {
+          _tx += (size.width - _size.width) / 2;
+          _ty += (size.height - _size.height) / 2;
+        }
         _size = size;
         if (_fitPending) {
           _fitPending = false;
