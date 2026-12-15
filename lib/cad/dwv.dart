@@ -109,8 +109,11 @@ class DwvMText extends DwvEntity {
   DwvMText(super.layer, super.color, this.x, this.y, this.height, this.width, this.rotation,
       this.lineSpacing, this.attachment, this.text);
   final double x, y, height, width, rotation, lineSpacing;
+  /// 1~9 맞춤. 0x80 비트는 세로 쓰기 표시라 [anchor]/[vertical]로 읽는다.
   final int attachment;
   final String text;
+  int get anchor => (attachment & 0x7F).clamp(1, 9);
+  bool get vertical => attachment & 0x80 != 0;
 }
 
 class DwvInsert extends DwvEntity {

@@ -22,6 +22,7 @@ import '../widgets/shape_options.dart';
 import '../services/copy_exporter.dart';
 import '../widgets/measure_delete_dialog.dart';
 import '../widgets/share_button.dart';
+import '../widgets/split_pane_scope.dart';
 
 /// 문서 보기 + 메모 화면.
 ///
@@ -546,6 +547,15 @@ class _ViewerScreenState extends State<ViewerScreen> {
       initialPageNumber: _page,
       params: PdfViewerParams(
         backgroundColor: const Color(0xFF2A333D),
+        // 나눠 보기 칸: 경계선을 끌거나 좌우·위아래를 바꿔 칸 너비가 바뀌면 보던 쪽을 칸에 맞춰 다시 맞춘다
+        onViewSizeChanged: (size, old, controller) {
+          if (old == null || (size.width - old.width).abs() < 1 || !SplitPaneScope.inside(context)) return;
+          final page = _page;
+          Future.delayed(const Duration(milliseconds: 120), () {
+            if (!mounted || !controller.isReady) return;
+            controller.goTo(controller.calcMatrixForFit(pageNumber: page), duration: Duration.zero);
+          });
+        },
         onPageChanged: (n) {
           if (n != null && n != _page) setState(() => _page = n);
         },

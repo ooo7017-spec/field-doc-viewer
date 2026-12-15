@@ -15,12 +15,16 @@ import '../widgets/doc_pane.dart';
 import 'backup_screen.dart';
 import 'nas_settings_screen.dart';
 import 'open_helper.dart';
+import 'split_screen.dart';
 
 enum _Source { nas, device }
 
 /// 첫 화면: NAS와 내 기기 파일을 고른다.
 class HomeScreen extends StatefulWidget {
-  const HomeScreen({super.key});
+  const HomeScreen({super.key, this.inSplit = false});
+
+  /// 화면 나눠 보기의 한 칸 안에 들어간 파일 목록
+  final bool inSplit;
 
   @override
   State<HomeScreen> createState() => _HomeScreenState();
@@ -43,6 +47,8 @@ class _HomeScreenState extends State<HomeScreen> {
   @override
   void initState() {
     super.initState();
+    // 나눠 보기 칸 안의 목록은 받은 파일·끌어다 놓기를 맡지 않는다 (원래 첫 화면이 맡음)
+    if (widget.inSplit) return;
     // 카톡·메일에서 "다음 앱으로 열기"로 받은 파일
     WidgetsBinding.instance.addPostFrameCallback((_) {
       IncomingFiles.listen((path) {
@@ -122,12 +128,14 @@ class _HomeScreenState extends State<HomeScreen> {
 
   Widget _page(BuildContext context) {
     // PC·태블릿 가로 브라우저: 왼쪽 파일 목록 + 오른쪽 큰 보기 칸
+    if (widget.inSplit) return _splitPage(context);
     if (DocPane.isWide(context)) {
       return _WideHome(
         source: _source,
         onSource: _setSource,
         onSettings: _openSettings,
         onBackup: _openBackup,
+        onSplit: () => SplitScreen.open(context),
         body: _sourceBody(),
       );
     }
@@ -142,6 +150,11 @@ class _HomeScreenState extends State<HomeScreen> {
                 errorBuilder: (_, _, _) => const Text('ecoviewer', style: TextStyle(fontWeight: FontWeight.w700)),
               ),
         actions: [
+          IconButton(
+            tooltip: '화면 나누기 (두 문서 같이 보기)',
+            icon: const Icon(Icons.vertical_split_outlined),
+            onPressed: () => SplitScreen.open(context),
+          ),
           if (LocalFs.isWeb)
             IconButton(
               tooltip: '백업 · 이사',
@@ -181,6 +194,39 @@ class _HomeScreenState extends State<HomeScreen> {
           ),
         ),
       ),
+    );
+  }
+}
+
+extension on _HomeScreenState {
+  /// 나눠 보기 칸 안의 파일 목록: 칸이 작으니 제목줄을 낮게, 출처 고르기만
+  Widget _splitPage(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        toolbarHeight: 0,
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(56),
+          child: Padding(
+            padding: const EdgeInsets.fromLTRB(10, 6, 10, 6),
+            child: SizedBox(
+              width: double.infinity,
+              child: SegmentedButton<_Source>(
+                showSelectedIcon: false,
+                segments: [
+                  const ButtonSegment(value: _Source.nas, label: Text('사무실 NAS'), icon: Icon(Icons.dns_outlined, size: 18)),
+                  ButtonSegment(
+                      value: _Source.device,
+                      label: Text(LocalFs.isWeb ? '내 PC·기기' : '내 기기'),
+                      icon: const Icon(Icons.tablet_android_outlined, size: 18)),
+                ],
+                selected: {_source},
+                onSelectionChanged: (s) => _setSource(s.first),
+              ),
+            ),
+          ),
+        ),
+      ),
+      body: SafeArea(top: false, child: _sourceBody()),
     );
   }
 }
@@ -611,6 +657,7 @@ class _WideHome extends StatefulWidget {
     required this.onSource,
     required this.onSettings,
     required this.onBackup,
+    required this.onSplit,
     required this.body,
   });
 
@@ -618,6 +665,7 @@ class _WideHome extends StatefulWidget {
   final ValueChanged<_Source> onSource;
   final VoidCallback onSettings;
   final VoidCallback onBackup;
+  final VoidCallback onSplit;
   final Widget body;
 
   @override
@@ -718,6 +766,10 @@ class _WideHomeState extends State<_WideHome> {
           child: Row(children: [
             const SizedBox(width: 4),
             const Expanded(child: EcoViewerWordmark()),
+            IconButton(
+                tooltip: '화면 나누기 (두 문서 같이 보기)',
+                icon: const Icon(Icons.vertical_split_outlined, size: 20),
+                onPressed: widget.onSplit),
             IconButton(tooltip: '백업 · 이사', icon: const Icon(Icons.move_up_outlined, size: 20), onPressed: widget.onBackup),
             IconButton(tooltip: 'NAS 설정', icon: const Icon(Icons.settings_outlined, size: 20), onPressed: widget.onSettings),
             IconButton(
@@ -772,6 +824,7 @@ class _WideHomeState extends State<_WideHome> {
       btn(Icons.dns_outlined, '사무실 NAS', () => open(_Source.nas), on: widget.source == _Source.nas),
       btn(Icons.computer_outlined, '내 PC', () => open(_Source.device), on: widget.source == _Source.device),
       const Spacer(),
+      btn(Icons.vertical_split_outlined, '화면 나누기', widget.onSplit),
       btn(Icons.move_up_outlined, '백업 · 이사', widget.onBackup),
       btn(Icons.settings_outlined, 'NAS 설정', widget.onSettings),
       const SizedBox(height: 12),
