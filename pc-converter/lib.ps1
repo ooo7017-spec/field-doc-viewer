@@ -115,6 +115,10 @@ public static class FdvFrames {
   // 마지막 Select가 '표준 용지 크기와 딱 맞는 도곽'으로 결정됐는지
   public static bool LastExact;
   public static int[] Select(double[] x1, double[] y1, double[] x2, double[] y2, double extW, double extH) {
+    return Select(x1, y1, x2, y2, extW, extH, null);
+  }
+  // isRect: 후보가 사각형 폴리선인지 (블록이 아니라 직접 그린 테두리)
+  public static int[] Select(double[] x1, double[] y1, double[] x2, double[] y2, double extW, double extH, bool[] isRect) {
     X1 = x1; Y1 = y1; X2 = x2; Y2 = y2;
     LastExact = false;
     int n = x1.Length;
@@ -130,9 +134,11 @@ public static class FdvFrames {
       foreach (int i in exact) mx = Math.Max(mx, A(i));
       var ek = new List<int>();
       foreach (int i in exact) if (A(i) >= 0.15 * mx) ek.Add(i);
-      // 같은 도면에 표준 크기는 아니지만 비슷한 크기로 반복되는 장(예: 상세도 칸만 있고 바깥 틀이 없는 장)이 있으면 함께
+      // 같은 도면에 표준 크기는 아니지만 비슷한 크기의 사각형 테두리가 반복되는 장(예: 상세도 칸 테두리만 있는 장)이 있으면 함께.
+      // 블록은 넣지 않는다 (도곽 옆의 치수 안내·지시선 블록을 장으로 착각하지 않게)
       var regroups = new Dictionary<string, List<int>>();
       foreach (int i in valid) {
+        if (isRect == null || !isRect[i]) continue;
         if (exact.Contains(i) || !Sheet(i) || A(i) < 0.5 * mx || A(i) > 1.5 * mx) continue;
         bool hit = false;
         foreach (int e in ek) if (Overlap(i, e)) { hit = true; break; }
@@ -243,7 +249,9 @@ function Select-Frames($Candidates, [double]$ExtW, [double]$ExtH) {
     $x1[$i] = [double]$list[$i].MinX; $y1[$i] = [double]$list[$i].MinY
     $x2[$i] = [double]$list[$i].MaxX; $y2[$i] = [double]$list[$i].MaxY
   }
-  $idx = [FdvFrames]::Select($x1, $y1, $x2, $y2, $ExtW, $ExtH)
+  $isRect = New-Object 'bool[]' $list.Count
+  for ($i = 0; $i -lt $list.Count; $i++) { $isRect[$i] = ([string]$list[$i].Kind -eq 'rect') }
+  $idx = [FdvFrames]::Select($x1, $y1, $x2, $y2, $ExtW, $ExtH, $isRect)
   $out = @()
   foreach ($i in $idx) {
     $c = $list[$i]

@@ -677,10 +677,11 @@ try {
         Log ("  블록 {0}개 중 {1}개만 범위 계산 (작아서 건너뜀 {2}개, {3:0.0}초)" -f $nIns, $nBox, $nSkip, $sw.Elapsed.TotalSeconds)
       }
 
-      # 블록에서 표준 용지 크기 도곽을 찾았으면 사각형은 볼 필요 없음
+      # 블록에서 표준 용지 크기 도곽을 찾았으면, 닫힌 사각형만 가볍게 본다 (테두리만 그린 장이 섞여 있을 수 있어서).
+      # 사각형이 아주 많으면 건너뛰고, 폴리선 전체 확인은 하지 않는다.
       $blockFrames = @(Select-Frames $cands.ToArray() $extW $extH)
       $skipRects = ($blockFrames.Count -gt 0 -and [FdvFrames]::LastExact)
-      if ($skipRects) { Log "  블록에서 표준 크기 도곽 $($blockFrames.Count)장을 찾아 사각형 확인은 건너뜀" }
+      if ($skipRects) { Log "  블록에서 표준 크기 도곽 $($blockFrames.Count)장을 찾음 (닫힌 사각형만 더 확인)" }
 
       # ── 2) 사각형 폴리선 ──
       $passes = @(
@@ -689,7 +690,7 @@ try {
       )
       $passCounts = @{}
       foreach ($pass in $passes) {
-        if ($skipRects) { break }
+        if ($skipRects -and $pass.OnlyIfEmpty) { break }
         # '사각형' 필터가 안 먹는 ZWCAD 버전이면 폴리선 전체를 직접 본다
         if ($pass.OnlyIfEmpty -and $passCounts[$pass.OnlyIfEmpty] -gt 0) { continue }
         $before = $cands.Count
@@ -698,6 +699,7 @@ try {
         try {
           $ss = Get-Sel $pass.Codes $pass.Values
           $total = [int]$ss.Count
+          if ($skipRects -and $total -gt 2000) { Log "  사각형이 ${total}개로 많아 건너뜀 (블록 도곽만 씀)"; $total = 0; continue }
           Log "  $($pass.Name) 후보 ${total}개 확인 중"
           for ($i = 0; $i -lt $total; $i++) {
             if ($i -gt 0 -and $i % 1000 -eq 0) { Log "  $($pass.Name) 확인 $i/$total" }
