@@ -156,6 +156,11 @@ class _HomeScreenState extends State<HomeScreen> {
               ),
         actions: [
           IconButton(
+            tooltip: '화면 나누기 (두 문서 같이 보기)',
+            icon: const Icon(Icons.vertical_split_outlined),
+            onPressed: () => SplitScreen.open(context),
+          ),
+          IconButton(
             tooltip: '해설서 찾기',
             icon: const Icon(Icons.menu_book_outlined),
             onPressed: _openManuals,
