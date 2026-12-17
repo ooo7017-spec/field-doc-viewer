@@ -109,6 +109,10 @@ class CadRenderer {
       p.dispose();
     }
     _pictures.clear();
+    for (final p in _paras.values) {
+      p.dispose();
+    }
+    _paras.clear();
   }
 
   // ---------- 색 ----------
@@ -291,19 +295,46 @@ class CadRenderer {
           canvas.drawPicture(pic);
         }
       } else {
-        _drawEntities(canvas, doc, blk.entities, ctx, ox, oy);
+        _drawEntities(canvas, doc, blk.entities, ctx, ox, oy, blk.entities.length >= _gridMinEntities ? boundsOf(doc, block) : null);
       }
     }
     return rec.endRecording();
   }
 
-  void _drawEntities(ui.Canvas canvas, CadDoc doc, List<DwvEntity> ents, _Ctx ctx, double ox, double oy) {
+  /// 개체가 이보다 많으면 같은 색 선을 칸(격자)별로 나눠 묶는다.
+  /// 한 색을 통째로 한 Path에 넣으면 확대해서 일부만 보일 때도 매 화면 전체를 다시 그려야 하지만,
+  /// 칸별로 나누면 화면 밖 칸은 그래픽 엔진이 건너뛴다.
+  static const _gridMinEntities = 1500;
+
+  void _drawEntities(ui.Canvas canvas, CadDoc doc, List<DwvEntity> ents, _Ctx ctx, double ox, double oy, [ui.Rect? area]) {
     final strokes = <int, ui.Path>{};
     final fills = <int, ui.Path>{};
     final texts = <(DwvEntity, int)>[];
     final inserts = <(DwvInsert, int)>[];
 
-    ui.Path pathFor(Map<int, ui.Path> m, int c) => m[c] ??= (ui.Path()..fillType = ui.PathFillType.evenOdd);
+    // 칸 나누기: 개체 수에 맞춰 한 칸에 수백 개 정도 들어가게 (최대 32×32)
+    var gx = 1, gy = 1;
+    double gx0 = 0, gy0 = 0, cw = 1, ch = 1;
+    if (area != null && ents.length >= _gridMinEntities && area.width > 0 && area.height > 0) {
+      final n = math.sqrt(ents.length / 300).ceil().clamp(2, 32);
+      final aspect = area.width / area.height;
+      gx = (n * math.sqrt(aspect)).round().clamp(1, 32);
+      gy = (n / math.sqrt(aspect)).round().clamp(1, 32);
+      gx0 = area.left;
+      gy0 = area.top;
+      cw = area.width / gx;
+      ch = area.height / gy;
+    }
+    // 색과 칸을 한 정수 열쇠로 (색은 32비트, 칸은 아래 10비트)
+    int cell(double x, double y) {
+      if (gx == 1 && gy == 1) return 0;
+      final i = ((x - gx0) / cw).floor().clamp(0, gx - 1);
+      final j = ((y - gy0) / ch).floor().clamp(0, gy - 1);
+      return j * gx + i;
+    }
+
+    ui.Path pathFor(Map<int, ui.Path> m, int c, [int cellNo = 0]) =>
+        m[c * 1024 + cellNo] ??= (ui.Path()..fillType = ui.PathFillType.evenOdd);
 
     for (final e in ents) {
       final c = _resolve(doc, e, ctx);
@@ -311,24 +342,27 @@ class CadRenderer {
       switch (e) {
         case DwvPolyline(:final pts, :final closed):
           if (pts.length < 4) break;
-          final p = pathFor(strokes, c);
+          final p = pathFor(strokes, c, cell(pts[0], pts[1]));
           p.moveTo(pts[0] - ox, pts[1] - oy);
           for (var i = 2; i + 1 < pts.length; i += 2) {
             p.lineTo(pts[i] - ox, pts[i + 1] - oy);
           }
           if (closed) p.close();
         case DwvBulgePolyline(:final pts, :final closed):
-          _bulged(pathFor(strokes, c), pts, closed, ox, oy);
+          if (pts.length < 3) break;
+          _bulged(pathFor(strokes, c, cell(pts[0], pts[1])), pts, closed, ox, oy);
         case DwvArc(:final cx, :final cy, :final r, :final start, :final sweep):
           final rect = ui.Rect.fromCircle(center: ui.Offset(cx - ox, cy - oy), radius: r);
-          final p = pathFor(strokes, c);
+          final p = pathFor(strokes, c, cell(cx, cy));
           if (sweep >= 2 * math.pi - 1e-9) {
             p.addOval(rect);
           } else {
             p.addArc(rect, start, sweep);
           }
         case DwvFill(:final rings):
-          final p = pathFor(fills, c);
+          if (rings.isEmpty || rings.first.length < 2) break;
+          // 한 채움의 고리들은 짝홀 규칙 때문에 같은 Path에 있어야 한다
+          final p = pathFor(fills, c, cell(rings.first[0], rings.first[1]));
           for (final r in rings) {
             if (r.length < 6) continue;
             p.moveTo(r[0] - ox, r[1] - oy);
@@ -338,8 +372,9 @@ class CadRenderer {
             p.close();
           }
         case DwvSegments(:final segs):
-          final p = pathFor(strokes, c);
+          // 해치 선분은 넓게 퍼져 있으므로 선분마다 칸을 정한다
           for (var i = 0; i + 3 < segs.length; i += 4) {
+            final p = pathFor(strokes, c, cell(segs[i], segs[i + 1]));
             p.moveTo(segs[i] - ox, segs[i + 1] - oy);
             p.lineTo(segs[i + 2] - ox, segs[i + 3] - oy);
           }
@@ -354,7 +389,7 @@ class CadRenderer {
 
     final fillPaint = ui.Paint()..style = ui.PaintingStyle.fill;
     for (final MapEntry(:key, :value) in fills.entries) {
-      fillPaint.color = colorOf(key).withValues(alpha: 0.85);
+      fillPaint.color = colorOf(key ~/ 1024).withValues(alpha: 0.85);
       canvas.drawPath(value, fillPaint);
     }
     for (final (e, c) in inserts) {
@@ -365,7 +400,7 @@ class CadRenderer {
       ..strokeWidth = 0
       ..isAntiAlias = true;
     for (final MapEntry(:key, :value) in strokes.entries) {
-      strokePaint.color = colorOf(key);
+      strokePaint.color = colorOf(key ~/ 1024);
       canvas.drawPath(value, strokePaint);
     }
     for (final (e, c) in texts) {
@@ -513,20 +548,31 @@ class CadRenderer {
   // 캐드 글자 높이는 대문자 높이. 나눔고딕은 글자 크기의 약 0.72
   static const _capRatio = 0.72;
 
-  ui.Paragraph _paragraph(String text, double height, ui.Color color) {
-    final fs = height / _capRatio;
-    final b = ui.ParagraphBuilder(ui.ParagraphStyle(fontFamily: _fontFamily, fontSize: fs, height: 1.0, maxLines: 1))
-      ..pushStyle(ui.TextStyle(color: color, fontFamily: _fontFamily, fontSize: fs))
-      ..addText(text);
-    final p = b.build()..layout(const ui.ParagraphConstraints(width: double.infinity));
-    return p;
+  /// 글자는 기준 크기로 한 번만 배치(layout)해 두고, 그릴 때 배율로 키우거나 줄인다.
+  /// 도면에는 같은 글자(치수, 실 이름, 도곽 글씨)가 많아서, 열 때마다 수천 번 하던
+  /// 글자 배치를 크게 줄인다.
+  static const _refSize = 100.0;
+  final _paras = <(String, int), ui.Paragraph>{};
+
+  ui.Paragraph _para(String text, ui.Color color) {
+    final key = (text, color.toARGB32());
+    return _paras[key] ??= () {
+      final b = ui.ParagraphBuilder(ui.ParagraphStyle(fontFamily: _fontFamily, fontSize: _refSize, height: 1.0, maxLines: 1))
+        ..pushStyle(ui.TextStyle(color: color, fontFamily: _fontFamily, fontSize: _refSize))
+        ..addText(text);
+      return b.build()..layout(const ui.ParagraphConstraints(width: double.infinity));
+    }();
   }
+
+  /// 캐드 글자 높이 [height]일 때 기준 크기 글자에 곱할 배율
+  static double _k(double height) => height / _capRatio / _refSize;
 
   void _drawText(ui.Canvas canvas, DwvText t, ui.Color color, double ox, double oy) {
     final text = cleanText(t.text);
     if (text.trim().isEmpty || !(t.height > 0) || !t.height.isFinite) return;
-    final p = _paragraph(text, t.height, color);
-    final w = p.maxIntrinsicWidth;
+    final p = _para(text, color);
+    final k = _k(t.height);
+    final w = p.maxIntrinsicWidth * k;
     var ax = t.x, ay = t.y, rot = t.rotation, sx = t.widthFactor;
     var h = t.hAlign, v = t.vAlign;
     if (h == 3 || h == 5) {
@@ -551,9 +597,10 @@ class CadRenderer {
     canvas.translate(ax - ox, ay - oy);
     canvas.rotate(rot);
     canvas.scale(sx, -1);
-    canvas.drawParagraph(p, ui.Offset(xOff, baseline - p.alphabeticBaseline));
+    canvas.translate(xOff, baseline);
+    canvas.scale(k);
+    canvas.drawParagraph(p, ui.Offset(0, -p.alphabeticBaseline));
     canvas.restore();
-    p.dispose();
   }
 
   void _drawMText(ui.Canvas canvas, DwvMText t, ui.Color color, double ox, double oy) {
@@ -563,14 +610,10 @@ class CadRenderer {
       _drawMTextVertical(canvas, t, lines, color, ox, oy);
       return;
     }
+    final k = _k(t.height);
     if (t.width > 0 && t.width.isFinite) {
       // 글상자 폭이 있으면 캐드처럼 폭에 맞춰 줄을 바꾼다 (좁은 칸의 세로 글자)
-      double measure(String s) {
-        final p = _paragraph(s, t.height, color);
-        final w = p.maxIntrinsicWidth;
-        p.dispose();
-        return w;
-      }
+      double measure(String s) => _para(s, color).maxIntrinsicWidth * k;
       lines = [for (final l in lines) ...wrapMTextLine(l, t.width * 1.02, measure)];
     }
     final lh = t.height * 1.667 * t.lineSpacing;
@@ -585,13 +628,21 @@ class CadRenderer {
     for (var i = 0; i < lines.length; i++) {
       final s = lines[i];
       if (s.trim().isEmpty) continue;
-      final p = _paragraph(s, t.height, color);
-      final w = p.maxIntrinsicWidth;
+      final p = _para(s, color);
+      final w = p.maxIntrinsicWidth * k;
       final double x = switch (col) { 1 => -w / 2, 2 => -w, _ => 0 };
       final baseline = top + t.height + i * lh;
-      canvas.drawParagraph(p, ui.Offset(x, baseline - p.alphabeticBaseline));
-      p.dispose();
+      _drawScaled(canvas, p, k, x, baseline);
     }
+    canvas.restore();
+  }
+
+  /// (x, baseline) 위치에 배율 k로 글자 한 줄
+  void _drawScaled(ui.Canvas canvas, ui.Paragraph p, double k, double x, double baseline) {
+    canvas.save();
+    canvas.translate(x, baseline);
+    canvas.scale(k);
+    canvas.drawParagraph(p, ui.Offset(0, -p.alphabeticBaseline));
     canvas.restore();
   }
 
@@ -599,6 +650,7 @@ class CadRenderer {
   void _drawMTextVertical(ui.Canvas canvas, DwvMText t, List<String> lines, ui.Color color, double ox, double oy) {
     final cols = [for (final l in lines) l.runes.map(String.fromCharCode).toList()];
     if (cols.every((c) => c.every((ch) => ch.trim().isEmpty))) return;
+    final k = _k(t.height);
     final cw = t.height / _capRatio; // 한 글자 폭(전각 기준)
     final step = t.height * 1.4; // 위아래 글자 간격
     final lh = t.height * 1.667 * t.lineSpacing; // 줄(세로줄) 간격
@@ -618,10 +670,9 @@ class CadRenderer {
       for (var j = 0; j < cols[i].length; j++) {
         final ch = cols[i][j];
         if (ch.trim().isEmpty) continue;
-        final p = _paragraph(ch, t.height, color);
+        final p = _para(ch, color);
         final baseline = top + t.height + j * step;
-        canvas.drawParagraph(p, ui.Offset(cx - p.maxIntrinsicWidth / 2, baseline - p.alphabeticBaseline));
-        p.dispose();
+        _drawScaled(canvas, p, k, cx - p.maxIntrinsicWidth * k / 2, baseline);
       }
     }
     canvas.restore();
@@ -643,7 +694,8 @@ class CadRenderer {
     }
     if (layout.block >= 0 && layout.block < doc.drawing.blocks.length) {
       final blk = doc.drawing.blocks[layout.block];
-      _drawEntities(canvas, doc, blk.entities, const _Ctx(2, 2, false), 0, 0);
+      _drawEntities(canvas, doc, blk.entities, const _Ctx(2, 2, false), 0, 0,
+          blk.entities.length >= _gridMinEntities ? boundsOf(doc, layout.block) : null);
       final mb = doc.drawing.modelBlock;
       final mBounds = boundsOf(doc, mb);
       final ox = mBounds?.left ?? 0, oy = mBounds?.top ?? 0;
@@ -747,11 +799,15 @@ class CadRenderer {
     if (e.layer >= 0 && e.layer < doc.layerHidden.length && doc.layerHidden[e.layer]) return null;
     switch (e) {
       case DwvPolyline(:final pts) when pts.length >= 2:
-        var r = ui.Rect.fromLTRB(pts[0], pts[1], pts[0], pts[1]);
+        var x0 = pts[0], y0 = pts[1], x1 = pts[0], y1 = pts[1];
         for (var i = 2; i + 1 < pts.length; i += 2) {
-          r = r.expandToInclude(ui.Rect.fromLTRB(pts[i], pts[i + 1], pts[i], pts[i + 1]));
+          final x = pts[i], y = pts[i + 1];
+          if (x < x0) x0 = x;
+          if (x > x1) x1 = x;
+          if (y < y0) y0 = y;
+          if (y > y1) y1 = y;
         }
-        return r;
+        return ui.Rect.fromLTRB(x0, y0, x1, y1);
       case DwvArc(:final cx, :final cy, :final r):
         return ui.Rect.fromLTRB(cx - r, cy - r, cx + r, cy + r);
       case DwvText(:final x, :final y):
