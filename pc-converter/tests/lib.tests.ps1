@@ -123,6 +123,15 @@ $r = Get-RobustExtents $mk.ToArray() 68130124 276449482
 Check ("범위 다시 잡기 ({0:N0} x {1:N0}, 뺀 것 {2}개)" -f $r.W, $r.H, $r.Outliers.Count) ($r.Changed -and $r.Outliers.Count -eq 1 -and $r.W -lt 1100000)
 $f = @(Select-Frames @($mk | Where-Object { $r.Outliers -notcontains $_ }) $r.W $r.H)
 Check "다시 잡은 범위로 도곽 6장 ($($f.Count)장)" ($f.Count -eq 6)
+# 실제 사례(목상고 A-081 실내재료마감표): 위 줄 표준 도곽(A3 1/10 = 4,200 x 2,970) 3장 + 아래 줄 바깥 틀 없는 상세도 3장(3,548 x 2,745)
+# 멀리 떨어진 개체 때문에 도면 범위가 32,738 x 22,357 → 도곽들이 범위의 10%를 못 덮어 0장이 되던 문제
+$mm = New-Object 'System.Collections.Generic.List[object]'
+foreach ($i in 0..2) { $mm.Add((NewC 'block' (4200 * $i) 6000 (4200 * $i + 4200) 8970 'FORM')) }
+foreach ($i in 0..2) { $mm.Add((NewC 'rect' (4200 * $i + 300) 1000 (4200 * $i + 3848) 3745 '')) }
+$mm.Add((NewC 'rect' 2000 7000 3200 7800 '')); $mm.Add((NewC 'block' 25000 -12000 32738 -5000 '먼곳'))
+$f = @(Select-Frames $mm.ToArray() 32738 22357)
+Check "표준 도곽 + 비슷한 크기로 반복되는 장 6장 ($($f.Count)장)" ($f.Count -eq 6 -and [FdvFrames]::LastExact)
+Check '읽는 순서: 위 줄 먼저' ($f[0].MinY -eq 6000 -and $f[3].MinY -eq 1000)
 $r2 = Get-RobustExtents $c 174100 129400
 Check '정상 도면은 범위 그대로' (-not $r2.Changed)
 Check '사각형 폴리선' (Test-RectCoords @(0,0, 10,0, 10,7, 0,7))
@@ -138,6 +147,9 @@ $hit = Find-XrefFile 'Z:\옛날PC\양식\도곽.dwg' $dwgDir (Join-Path $root '�
 Check '외부참조: 다른 PC 경로여도 이름으로 찾기' ($hit -and $hit.EndsWith('도곽.dwg'))
 $hit = Find-XrefFile '../공통/도곽.dwg' $dwgDir (Join-Path $root '공유')
 Check '외부참조: 상대경로' ($hit -and $hit.EndsWith('도곽.dwg'))
+New-Item -ItemType Directory -Path (Join-Path $root '공유/a/b/c/d') -Force | Out-Null
+Set-Content -LiteralPath (Join-Path $root '공유/먼곳.dwg') 'x'
+Check '외부참조: 위로 2단계까지만 찾기' ($null -eq (Find-XrefFile '먼곳.dwg' (Join-Path $root '공유/a/b/c/d') (Join-Path $root '공유')))
 Check '외부참조: 없으면 null' ($null -eq (Find-XrefFile '없는파일.dwg' $dwgDir (Join-Path $root '공유')))
 Set-Content -LiteralPath (Join-Path $dwgDir 'whgtxt.shx') 'x'
 Check '글꼴: 도면 폴더에 있음' (Test-FontAvailable 'whgtxt.shx' @($dwgDir))

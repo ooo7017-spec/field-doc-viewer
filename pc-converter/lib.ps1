@@ -115,6 +115,10 @@ public static class FdvFrames {
   // 마지막 Select가 '표준 용지 크기와 딱 맞는 도곽'으로 결정됐는지
   public static bool LastExact;
   public static int[] Select(double[] x1, double[] y1, double[] x2, double[] y2, double extW, double extH) {
+    return Select(x1, y1, x2, y2, extW, extH, null);
+  }
+  // isRect: 후보가 사각형 폴리선인지 (블록이 아니라 직접 그린 테두리)
+  public static int[] Select(double[] x1, double[] y1, double[] x2, double[] y2, double extW, double extH, bool[] isRect) {
     X1 = x1; Y1 = y1; X2 = x2; Y2 = y2;
     LastExact = false;
     int n = x1.Length;
@@ -130,7 +134,27 @@ public static class FdvFrames {
       foreach (int i in exact) mx = Math.Max(mx, A(i));
       var ek = new List<int>();
       foreach (int i in exact) if (A(i) >= 0.15 * mx) ek.Add(i);
-      int[] r = Finish(ek, extW, extH);
+      // 같은 도면에 표준 크기는 아니지만 비슷한 크기의 사각형 테두리가 반복되는 장(예: 상세도 칸 테두리만 있는 장)이 있으면 함께.
+      // 블록은 넣지 않는다 (도곽 옆의 치수 안내·지시선 블록을 장으로 착각하지 않게)
+      var regroups = new Dictionary<string, List<int>>();
+      foreach (int i in valid) {
+        if (isRect == null || !isRect[i]) continue;
+        if (exact.Contains(i) || !Sheet(i) || A(i) < 0.5 * mx || A(i) > 1.5 * mx) continue;
+        bool hit = false;
+        foreach (int e in ek) if (Overlap(i, e)) { hit = true; break; }
+        if (hit) continue;
+        string key = Math.Round(Math.Log(W(i)) * 80) + "x" + Math.Round(Math.Log(H(i)) * 80);
+        List<int> g;
+        if (!regroups.TryGetValue(key, out g)) { g = new List<int>(); regroups[key] = g; }
+        g.Add(i);
+      }
+      foreach (var g in regroups.Values) {
+        var spots = new HashSet<string>();
+        foreach (int i in g) spots.Add(Math.Round(X1[i] / 10) + "," + Math.Round(Y1[i] / 10));
+        if (spots.Count >= 2) ek.AddRange(g);
+      }
+      // 표준 크기 도곽은 확실한 증거라, 멀리 떨어진 개체로 도면 범위가 부풀어도 버리지 않는다 (덮는 비율 기준을 낮춤)
+      int[] r = Finish(ek, extW, extH, 0.02);
       if (r.Length > 0) { LastExact = true; return r; }
     }
     // 같은 크기끼리 묶기 (약 1.25% 단위). 서로 다른 자리에 2번 이상 나오면 "반복되는 틀"
@@ -168,7 +192,12 @@ public static class FdvFrames {
     foreach (int i in q) if (A(i) >= 0.15 * maxA) k.Add(i);
     return Finish(k, extW, extH);
   }
-  static int[] Finish(List<int> k, double extW, double extH) {
+  // 두 상자가 겹치는지 (닿기만 하는 것은 겹침 아님)
+  static bool Overlap(int a, int b) {
+    double tx = Math.Min(W(a), W(b)) * 0.01, ty = Math.Min(H(a), H(b)) * 0.01;
+    return X1[a] < X2[b] - tx && X1[b] < X2[a] - tx && Y1[a] < Y2[b] - ty && Y1[b] < Y2[a] - ty;
+  }
+  static int[] Finish(List<int> k, double extW, double extH, double minCover = -1) {
     // 다른 후보 안에 들어 있는 것(안쪽 테두리, 표제란)은 빼고, 같은 자리 겹침은 하나만
     var keep = new List<int>();
     for (int ii = 0; ii < k.Count; ii++) {
@@ -188,8 +217,11 @@ public static class FdvFrames {
     double sum = 0;
     foreach (int i in keep) sum += A(i);
     double ext = Math.Max(extW * extH, 1e-9);
-    if (keep.Count == 1 && sum < 0.25 * ext) return new int[0];
-    if (keep.Count >= 2 && sum < 0.10 * ext) return new int[0];
+    if (minCover >= 0) { if (sum < minCover * ext) return new int[0]; }
+    else {
+      if (keep.Count == 1 && sum < 0.25 * ext) return new int[0];
+      if (keep.Count >= 2 && sum < 0.10 * ext) return new int[0];
+    }
     // 읽는 순서: 위 줄부터, 같은 줄은 왼쪽부터
     double avgH = 0;
     foreach (int i in keep) avgH += H(i);
@@ -217,7 +249,9 @@ function Select-Frames($Candidates, [double]$ExtW, [double]$ExtH) {
     $x1[$i] = [double]$list[$i].MinX; $y1[$i] = [double]$list[$i].MinY
     $x2[$i] = [double]$list[$i].MaxX; $y2[$i] = [double]$list[$i].MaxY
   }
-  $idx = [FdvFrames]::Select($x1, $y1, $x2, $y2, $ExtW, $ExtH)
+  $isRect = New-Object 'bool[]' $list.Count
+  for ($i = 0; $i -lt $list.Count; $i++) { $isRect[$i] = ([string]$list[$i].Kind -eq 'rect') }
+  $idx = [FdvFrames]::Select($x1, $y1, $x2, $y2, $ExtW, $ExtH, $isRect)
   $out = @()
   foreach ($i in $idx) {
     $c = $list[$i]
@@ -242,7 +276,9 @@ function Test-RectCoords([double[]]$Coords) {
 }
 
 # 외부참조 파일 찾기: 적힌 경로 -> 도면 폴더 기준 상대경로 -> 같은 이름을 도면 폴더와 위 폴더들에서 검색
-function Find-XrefFile([string]$XrefPath, [string]$DwgDir, [string]$StopAt) {
+# $Deadline: 이 시각이 지나면 위 폴더 찾기를 그만둔다 (NAS 맨 위 폴더는 넓어서 오래 걸릴 수 있음)
+# $MaxUp: 도면 폴더에서 위로 몇 단계까지만 올라가 볼지 (백도면은 보통 가까이 있다)
+function Find-XrefFile([string]$XrefPath, [string]$DwgDir, [string]$StopAt, [datetime]$Deadline = [datetime]::MaxValue, [int]$MaxUp = 2) {
   if ([string]::IsNullOrWhiteSpace($XrefPath)) { return $null }
   if ([IO.Path]::IsPathRooted($XrefPath) -and (Test-Path -LiteralPath $XrefPath)) { return $XrefPath }
   $rel = Join-Path $DwgDir $XrefPath
@@ -252,10 +288,12 @@ function Find-XrefFile([string]$XrefPath, [string]$DwgDir, [string]$StopAt) {
   # 1) 도면 폴더와 그 아래 2단계
   $hit = Get-ChildItem -LiteralPath $DwgDir -Filter $name -Recurse -Depth 2 -File -ErrorAction SilentlyContinue | Select-Object -First 1
   if ($hit) { return $hit.FullName }
-  # 2) 위 폴더로 올라가며 (공유 폴더 맨 위까지), 각 폴더와 그 아래 1단계
-  $dir = Split-Path -Parent $DwgDir
-  while ($dir -and $dir.Length -ge $StopAt.Length) {
-    $hit = Get-ChildItem -LiteralPath $dir -Filter $name -Recurse -Depth 1 -File -ErrorAction SilentlyContinue | Select-Object -First 1
+  # 2) 위 폴더로 $MaxUp 단계까지 올라가며 (공유 폴더 맨 위는 넘지 않음), 각 폴더와 그 아래 2단계
+  $dir = Split-Path -Parent $DwgDir; $up = 0
+  while ($dir -and $dir.Length -ge $StopAt.Length -and $up -lt $MaxUp) {
+    $up++
+    if ((Get-Date) -gt $Deadline) { return $null }
+    $hit = Get-ChildItem -LiteralPath $dir -Filter $name -Recurse -Depth 2 -File -ErrorAction SilentlyContinue | Select-Object -First 1
     if ($hit) { return $hit.FullName }
     if ($dir.TrimEnd('\') -eq $StopAt.TrimEnd('\')) { break }
     $dir = Split-Path -Parent $dir
