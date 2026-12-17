@@ -9,6 +9,7 @@ import 'package:material_ui/material_ui.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 
 import '../cad/cad_loader.dart';
+import '../cad/cad_raster_cache.dart';
 import '../cad/cad_render.dart';
 import '../cad/cad_snap.dart';
 import '../cad/dwv.dart';
@@ -77,6 +78,22 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
   Size _size = Size.zero;
   bool _fitPending = true;
 
+  // ---------- 움직일 때 부드럽게 (화면 사진) ----------
+  // 도면 선·글자를 매번 다시 그리면 큰 도면은 움직일 때마다 버벅인다.
+  // 멈춰 있을 때 지금 화면(+둘레 여유)을 사진으로 떠 두고, 움직이는 동안은
+  // 그 사진만 옮기고 키운다. 손을 떼면 새 위치에서 다시 떠서 선명하게 바꾼다.
+  /// 화면 이동·확대만 바뀔 때 (화면 전체를 다시 만들지 않고 도면 칸만 다시 그림)
+  final _viewTick = ValueNotifier<int>(0);
+  CadRasterCache? _cache;
+  bool _capturing = false;
+  bool _cacheFailed = false;
+  bool _captureQueued = false;
+
+  /// 이동·확대 중이거나 방금 끝나 새 사진을 기다리는 중
+  bool _interacting = false;
+  Timer? _settleTimer;
+  double _dpr = 1;
+
   double _startS = 1;
   Offset _startFocal = Offset.zero;
   double _startTx = 0, _startTy = 0;
@@ -119,6 +136,10 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
   void dispose() {
     _saveTimer?.cancel();
     _nasTimer?.cancel();
+    _settleTimer?.cancel();
+    _cache?.dispose();
+    _cache = null;
+    _viewTick.dispose();
     final store = _store;
     if (store != null && _dirty) {
       final m = _memo;
@@ -219,11 +240,117 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
   void _zoomAt(Offset focal, double factor) {
     final ns = (_s * factor).clamp(1e-9, 1e9);
     final k = ns / _s;
-    setState(() {
-      _tx = focal.dx - (focal.dx - _tx) * k;
-      _ty = focal.dy - (focal.dy - _ty) * k;
-      _s = ns;
+    _tx = focal.dx - (focal.dx - _tx) * k;
+    _ty = focal.dy - (focal.dy - _ty) * k;
+    _s = ns;
+    _viewMoved();
+  }
+
+  /// 이동·확대 한 번. 도면 칸만 다시 그리고, 잠시 멈추면 새 사진을 뜬다
+  void _viewMoved() {
+    _interacting = true;
+    _settleTimer?.cancel();
+    _settleTimer = Timer(const Duration(milliseconds: 140), _settle);
+    // 사진 밖으로 너무 나가거나 너무 키우거나 줄였으면 움직이는 중에도 새로 뜬다
+    final c = _cache, v = _view;
+    if (c != null && v != null && c.picture == v.picture && !c.goodFor(_s, _tx, _ty, _size)) _capture();
+    _viewTick.value++;
+  }
+
+  void _settle() {
+    _settleTimer = null;
+    final c = _cache;
+    if (c != null && c.matches(_s, _tx, _ty, _size)) {
+      _interacting = false;
+      _viewTick.value++;
+    } else if (_cacheFailed || c == null || c.picture != _view?.picture) {
+      _interacting = false;
+      _viewTick.value++;
+    } else {
+      // 새 사진이 나올 때까지 지금 사진을 그대로 보여 준다 (한 번만 그리기)
+      _capture();
+    }
+  }
+
+  /// 지금 화면(+둘레 여유)을 사진으로 뜬다
+  Future<void> _capture() async {
+    final v = _view;
+    if (v == null || _size.isEmpty || _cacheFailed || !mounted) return;
+    if (_capturing) {
+      _captureQueued = true;
+      return;
+    }
+    _capturing = true;
+    _captureQueued = false;
+    final s = _s, tx = _tx, ty = _ty, size = _size, pic = v.picture;
+    final spec = CadRasterCache.plan(size, _dpr);
+    ui.Image? img;
+    try {
+      final rec = ui.PictureRecorder();
+      final c = Canvas(rec);
+      c.scale(spec.ratio);
+      c.translate(spec.mx, spec.my);
+      c.clipRect(Rect.fromLTWH(-spec.mx, -spec.my, spec.w, spec.h));
+      c.translate(tx, ty);
+      c.scale(s, -s);
+      c.drawPicture(pic);
+      final p = rec.endRecording();
+      try {
+        img = await p.toImage(spec.pw, spec.ph);
+      } finally {
+        p.dispose();
+      }
+    } catch (_) {
+      // 사진을 못 뜨는 기기면 예전처럼 매번 그린다
+      _cacheFailed = true;
+    }
+    _capturing = false;
+    if (!mounted || img == null || _view?.picture != pic) {
+      img?.dispose();
+      if (mounted) {
+        _interacting = false;
+        _viewTick.value++;
+      }
+      return;
+    }
+    _cache?.dispose();
+    final cache = CadRasterCache(img, pic, s, tx, ty, spec);
+    _cache = cache;
+    final queued = _captureQueued;
+    _captureQueued = false;
+    if (_settleTimer == null) {
+      // 손을 뗀 상태: 지금 위치와 같으면 끝, 뜨는 사이에 움직였으면 한 번 더
+      if (cache.matches(_s, _tx, _ty, _size)) {
+        _interacting = false;
+      } else {
+        _capture();
+      }
+    } else if (queued && !cache.goodFor(_s, _tx, _ty, _size)) {
+      _capture();
+    }
+    _viewTick.value++;
+  }
+
+  /// 멈춰 있는데 사진이 지금 화면과 다르면 (처음 열 때, 전체 보기, 탭·레이어 바꿈 등) 다음 틈에 뜬다
+  void _ensureCache() {
+    if (_cacheFailed || _interacting || _capturing || _settleTimer != null) return;
+    final c = _cache, v = _view;
+    if (v == null || _size.isEmpty) return;
+    if (c != null && c.picture == v.picture && c.spec.dpr == _dpr && c.matches(_s, _tx, _ty, _size)) return;
+    _settleTimer = Timer(const Duration(milliseconds: 60), () {
+      _settleTimer = null;
+      if (mounted && !_interacting) _capture();
     });
+  }
+
+  /// 지금 그릴 때 쓸 사진. 멈춰 있을 때는 지금 위치 그대로 뜬 선명한 사진만,
+  /// 움직이는 중에는 옮기고 키운 사진을 쓴다. 없으면 선·글자를 직접 그림
+  CadRasterCache? _usableCache(_CadView v) {
+    final c = _cache;
+    if (c == null || c.picture != v.picture) return null;
+    if (c.matches(_s, _tx, _ty, _size) && c.sharpFor(_dpr)) return c;
+    if (_interacting && c.usableFor(_s)) return c;
+    return null;
   }
 
   void _selectTab(int t) {
@@ -343,6 +470,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
     }
     final v = _view;
     if (v == null) return const Center(child: Text('이 화면에는 그릴 내용이 없어요'));
+    _dpr = MediaQuery.devicePixelRatioOf(context);
     return LayoutBuilder(builder: (context, c) {
       final size = Size(c.maxWidth, c.maxHeight);
       if (size != _size || _fitPending) {
@@ -404,25 +532,39 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
             }
             final ns = (_startS * d.scale).clamp(1e-9, 1e9);
             final k = ns / _startS;
-            setState(() {
-              _s = ns;
-              // 시작 초점 아래 점이 지금 초점 아래로 오게
-              _tx = d.localFocalPoint.dx - (_startFocal.dx - _startTx) * k;
-              _ty = d.localFocalPoint.dy - (_startFocal.dy - _startTy) * k;
-            });
+            _s = ns;
+            // 시작 초점 아래 점이 지금 초점 아래로 오게
+            _tx = d.localFocalPoint.dx - (_startFocal.dx - _startTx) * k;
+            _ty = d.localFocalPoint.dy - (_startFocal.dy - _startTy) * k;
+            _viewMoved();
           },
-          child: CustomPaint(
-            size: size,
-            painter: _CadPainter(v.picture, _s, _tx, _ty),
-            foregroundPainter: _tab < 0
-                ? CadMemoPainter(
-                    memo: _memo,
-                    x: _x,
-                    revision: _rev,
-                    draft: _draftView(),
-                    activeShape: _shapeDraft,
-                  )
-                : null,
+          // 이동·확대는 도면 칸만 다시 그린다 (위아래 막대·버튼은 그대로)
+          child: RepaintBoundary(
+            child: ValueListenableBuilder<int>(
+              valueListenable: _viewTick,
+              builder: (context, _, _) {
+                _ensureCache();
+                return CustomPaint(
+                  size: size,
+                  painter: _CadPainter(
+                    v.picture,
+                    _s,
+                    _tx,
+                    _ty,
+                    cache: _usableCache(v),
+                  ),
+                  foregroundPainter: _tab < 0
+                      ? CadMemoPainter(
+                          memo: _memo,
+                          x: _x,
+                          revision: _rev,
+                          draft: _draftView(),
+                          activeShape: _shapeDraft,
+                        )
+                      : null,
+                );
+              },
+            ),
           ),
         ),
       );
@@ -1233,20 +1375,41 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
 }
 
 class _CadPainter extends CustomPainter {
-  _CadPainter(this.picture, this.s, this.tx, this.ty);
+  _CadPainter(this.picture, this.s, this.tx, this.ty, {this.cache});
   final ui.Picture picture;
   final double s, tx, ty;
+
+  /// 있으면 도면 대신 뜬 사진을 옮기고 키워서 그린다 (훨씬 가벼움)
+  final CadRasterCache? cache;
+
+  static final _imagePaint = Paint()..filterQuality = FilterQuality.low;
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
     canvas.clipRect(Offset.zero & size);
-    canvas.translate(tx, ty);
-    canvas.scale(s, -s);
-    canvas.drawPicture(picture);
+    final c = cache;
+    if (c != null) {
+      // 뜰 때 화면 점 p → 지금 화면 p * r + (tx - c.tx * r)
+      final r = s / c.s;
+      canvas.translate(tx - c.tx * r, ty - c.ty * r);
+      canvas.scale(r, r);
+      final img = c.image;
+      canvas.drawImageRect(
+        img,
+        Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()),
+        Rect.fromLTWH(-c.spec.mx, -c.spec.my, c.spec.w, c.spec.h),
+        _imagePaint,
+      );
+    } else {
+      canvas.translate(tx, ty);
+      canvas.scale(s, -s);
+      canvas.drawPicture(picture);
+    }
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(_CadPainter old) => old.picture != picture || old.s != s || old.tx != tx || old.ty != ty;
+  bool shouldRepaint(_CadPainter old) =>
+      old.picture != picture || old.s != s || old.tx != tx || old.ty != ty || old.cache != cache;
 }
