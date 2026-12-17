@@ -56,6 +56,33 @@ class _CadView {
   final Offset origin;
 }
 
+/// 지금 화면(과 둘레 여유)을 그림(비트맵)으로 떠 둔 것.
+/// 확대·이동하는 동안에는 수만 개의 선·글자를 매 화면 다시 그리지 않고 이 그림을 옮겨 보여 준다.
+class _Raster {
+  _Raster(this.image, this.picture, this.s, this.tx, this.ty, this.rect, this.size);
+  final ui.Image image;
+  final ui.Picture picture; // 어느 도면 그림을 뜬 것인지
+  final double s, tx, ty; // 뜰 때의 화면 변환
+  final Rect rect; // 그림이 덮는 화면 영역 (뜰 때 기준, 논리 픽셀)
+  final Size size; // 뜰 때의 화면 크기
+
+  bool sameView(double s2, double tx2, double ty2) => s == s2 && tx == tx2 && ty == ty2;
+
+  /// 지금 변환에서 화면을 얼마나 덮는지 (0~1)
+  double coverage(double s2, double tx2, double ty2, Size view) {
+    final k = s2 / s;
+    final r = Rect.fromLTRB(
+      (rect.left - tx) * k + tx2,
+      (rect.top - ty) * k + ty2,
+      (rect.right - tx) * k + tx2,
+      (rect.bottom - ty) * k + ty2,
+    );
+    final i = r.intersect(Offset.zero & view);
+    if (i.width <= 0 || i.height <= 0 || view.isEmpty) return 0;
+    return i.width * i.height / (view.width * view.height);
+  }
+}
+
 class _CadViewerScreenState extends State<CadViewerScreen> {
   String _status = '도면 여는 중';
   String? _error;
@@ -108,6 +135,15 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
   Offset _downAt = Offset.zero;
   bool _moved = false;
 
+  // ---------- 화면 그림(비트맵) 캐시 ----------
+  _Raster? _raster;
+  Timer? _rasterTimer;
+  int _lastRasterMs = 0;
+  final _clock = Stopwatch()..start();
+
+  /// 그림 하나의 최대 픽셀 수 (약 40MB). 넘으면 둘레 여유부터 줄인다
+  static const _rasterBudget = 10e6;
+
   CadXform get _x => CadXform(_s, _tx, _ty, _view?.origin.dx ?? 0, _view?.origin.dy ?? 0);
 
   @override
@@ -127,8 +163,73 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
       store.saveLocal(m).catchError((_) {});
       if (store.nasPath != null) store.saveNas(m).catchError((_) => m);
     }
+    _rasterTimer?.cancel();
+    _raster?.image.dispose();
+    _raster = null;
     _renderer?.dispose();
     super.dispose();
+  }
+
+  /// 지금 쓸 수 있는 화면 그림. 없거나 화면을 너무 적게 덮으면 null (그때는 선을 바로 그린다)
+  _Raster? _usableRaster(_CadView v, Size size) {
+    final r = _raster;
+    if (r == null || r.picture != v.picture || r.size != size) return null;
+    if (r.sameView(_s, _tx, _ty)) return r;
+    return r.coverage(_s, _tx, _ty, size) >= 0.6 ? r : null;
+  }
+
+  /// 화면이 멈추면 (또는 그림이 화면을 덜 덮게 되면) 새로 뜬다
+  void _planRaster(_CadView v, Size size, double dpr) {
+    final r = _raster;
+    if (r != null && r.picture == v.picture && r.size == size && r.sameView(_s, _tx, _ty)) {
+      _rasterTimer?.cancel();
+      _rasterTimer = null;
+      return;
+    }
+    final stale = r == null || r.picture != v.picture || r.size != size;
+    final thin = !stale && r.coverage(_s, _tx, _ty, size) < 0.85;
+    // 움직이는 중에는 기다렸다가, 그림이 모자라 보이면 (자주는 말고) 바로
+    final now = _clock.elapsedMilliseconds;
+    final soon = stale || (thin && now - _lastRasterMs > 300);
+    _rasterTimer?.cancel();
+    _rasterTimer = Timer(Duration(milliseconds: soon ? 0 : 160), () {
+      _rasterTimer = null;
+      if (!mounted) return;
+      final cur = _view;
+      if (cur == null || _size.isEmpty) return;
+      if (_makeRaster(cur, _size, dpr)) setState(() {});
+    });
+  }
+
+  bool _makeRaster(_CadView v, Size size, double dpr) {
+    final w = size.width, h = size.height;
+    final base = w * h * dpr * dpr;
+    // 둘레 여유: 기본 화면의 1/4씩. 메모리 한도를 넘으면 여유를 줄이고, 그래도 넘으면 해상도를 낮춘다
+    var f = 0.25;
+    final fit = math.sqrt(_rasterBudget / base);
+    if (fit < 1.5) f = math.max(0, (fit - 1) / 2);
+    var ratio = dpr;
+    if (f == 0 && base > _rasterBudget) ratio = math.sqrt(_rasterBudget / (w * h));
+    // 물리 픽셀 경계에 맞춰 선명하게
+    final mx = (w * f * ratio).roundToDouble() / ratio, my = (h * f * ratio).roundToDouble() / ratio;
+    final aw = w + 2 * mx, ah = h + 2 * my;
+    ratio = math.min(ratio, math.min(8192 / aw, 8192 / ah));
+    final pw = (aw * ratio).ceil(), ph = (ah * ratio).ceil();
+    if (pw <= 0 || ph <= 0 || !_s.isFinite || !_tx.isFinite || !_ty.isFinite) return false;
+    final rec = ui.PictureRecorder();
+    final c = Canvas(rec);
+    c.scale(ratio);
+    c.translate(mx, my);
+    c.translate(_tx, _ty);
+    c.scale(_s, -_s);
+    c.drawPicture(v.picture);
+    final pic = rec.endRecording();
+    final img = pic.toImageSync(pw, ph);
+    pic.dispose();
+    _raster?.image.dispose();
+    _raster = _Raster(img, v.picture, _s, _tx, _ty, Rect.fromLTWH(-mx, -my, pw / ratio, ph / ratio), size);
+    _lastRasterMs = _clock.elapsedMilliseconds;
+    return true;
   }
 
   Future<void> _loadBackground() async {
@@ -359,6 +460,7 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
           _fit();
         }
       }
+      _planRaster(v, size, MediaQuery.devicePixelRatioOf(context));
       return Listener(
         onPointerSignal: (e) {
           if (e is PointerScrollEvent) {
@@ -413,19 +515,30 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
               _ty = d.localFocalPoint.dy - (_startFocal.dy - _startTy) * k;
             });
           },
-          child: CustomPaint(
-            size: size,
-            painter: _CadPainter(v.picture, _s, _tx, _ty),
-            foregroundPainter: _tab < 0
-                ? CadMemoPainter(
-                    memo: _memo,
-                    x: _x,
-                    revision: _rev,
-                    draft: _draftView(),
-                    activeShape: _shapeDraft,
-                  )
-                : null,
-          ),
+          // 도면과 메모를 따로 그려, 펜으로 긋는 동안 도면까지 다시 그리지 않게 한다
+          child: Stack(children: [
+            RepaintBoundary(
+              child: CustomPaint(
+                size: size,
+                painter: _CadPainter(v.picture, _s, _tx, _ty, _usableRaster(v, size)),
+              ),
+            ),
+            if (_tab < 0)
+              Positioned.fill(
+                child: RepaintBoundary(
+                  child: CustomPaint(
+                    size: size,
+                    painter: CadMemoPainter(
+                      memo: _memo,
+                      x: _x,
+                      revision: _rev,
+                      draft: _draftView(),
+                      activeShape: _shapeDraft,
+                    ),
+                  ),
+                ),
+              ),
+          ]),
         ),
       );
     });
@@ -1262,20 +1375,35 @@ class _CadViewerScreenState extends State<CadViewerScreen> {
 }
 
 class _CadPainter extends CustomPainter {
-  _CadPainter(this.picture, this.s, this.tx, this.ty);
+  _CadPainter(this.picture, this.s, this.tx, this.ty, this.raster);
   final ui.Picture picture;
   final double s, tx, ty;
+  final _Raster? raster;
+
+  static final _imgPaint = Paint()..filterQuality = FilterQuality.low;
 
   @override
   void paint(Canvas canvas, Size size) {
     canvas.save();
     canvas.clipRect(Offset.zero & size);
-    canvas.translate(tx, ty);
-    canvas.scale(s, -s);
-    canvas.drawPicture(picture);
+    final r = raster;
+    if (r != null) {
+      // 떠 둔 그림을 지금 변환에 맞춰 옮기고 키운다 (뜰 때 화면 → 지금 화면)
+      final k = s / r.s;
+      canvas.translate(tx, ty);
+      canvas.scale(k);
+      canvas.translate(-r.tx, -r.ty);
+      final img = r.image;
+      canvas.drawImageRect(img, Rect.fromLTWH(0, 0, img.width.toDouble(), img.height.toDouble()), r.rect, _imgPaint);
+    } else {
+      canvas.translate(tx, ty);
+      canvas.scale(s, -s);
+      canvas.drawPicture(picture);
+    }
     canvas.restore();
   }
 
   @override
-  bool shouldRepaint(_CadPainter old) => old.picture != picture || old.s != s || old.tx != tx || old.ty != ty;
+  bool shouldRepaint(_CadPainter old) =>
+      old.picture != picture || old.s != s || old.tx != tx || old.ty != ty || old.raster != raster;
 }

@@ -164,4 +164,22 @@ void main() {
     expect(r.mainBounds(doc, d.modelBlock), isNotNull);
     r.dispose();
   });
+
+  test('개체가 많은 도면은 칸별로 묶어 그린다 (같은 글자는 한 번만 배치)', () {
+    final ents = <DwvEntity>[
+      for (var i = 0; i < 3000; i++)
+        if (i % 3 == 0)
+          DwvText(0, 1, i * 10.0, (i % 50) * 10.0, 0, 0, 2.5, 0, 1, 0, 0, '실${i % 4}')
+        else if (i % 3 == 1)
+          DwvSegments(0, 0xFF00FF00, Float64List.fromList([i * 10.0, 0, i * 10.0 + 5, 5, i * 10.0, 400, i * 10.0 + 5, 405]))
+        else
+          DwvPolyline(0, 1, false, Float64List.fromList([i * 10.0, 0, i * 10.0 + 5, 500])),
+    ];
+    final d = DwvDrawing([DwvLayer('0', 2, 0)], [DwvBlock('*Model_Space', 2, '', 0, 0, ents)], []);
+    final doc = CadDoc(d, path: '/a/big.dwg');
+    final r = CadRenderer(doc, dark: true);
+    final b = r.boundsOf(doc, d.modelBlock)!;
+    expect(r.topPicture(d.modelBlock, b.left, b.top), isNotNull);
+    r.dispose();
+  });
 }
