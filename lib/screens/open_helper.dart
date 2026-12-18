@@ -29,7 +29,13 @@ class OpenHelper {
   static bool _canView(String name) => _viewable.contains(kindOf(name)) || isExcelFile(name) || isHwpFile(name) || isDocxFile(name) || isPptxFile(name);
 
   /// 두 번 눌러 같은 파일을 동시에 받다가 깨지는 일을 막는다.
-  static bool _busy = false;
+  /// 받는 동안만 잡고, 문서 화면을 띄우기 직전에 놓는다. 문서를 닫을 때까지 잡고 있으면
+  /// 화면 나눠 보기에서 한 칸에 문서를 연 동안 다른 칸의 NAS 파일이 눌러도 열리지 않는다.
+  static Object? _busy;
+
+  static void _release(Object token) {
+    if (identical(_busy, token)) _busy = null;
+  }
 
   /// NAS 목록에서 파일을 눌렀을 때.
   /// PDF·사진은 바로 열고, 도면·한글·엑셀·PPT는 같은 폴더의 같은 이름 PDF(출력본)를 찾아 연다.
@@ -39,12 +45,13 @@ class OpenHelper {
     RemoteEntry entry,
     List<RemoteEntry> siblings,
   ) async {
-    if (_busy) return;
-    _busy = true;
+    if (_busy != null) return;
+    final token = Object();
+    _busy = token;
     try {
-      await _openNas(context, nas, entry, siblings);
+      await _openNas(context, nas, entry, siblings, token);
     } finally {
-      _busy = false;
+      _release(token);
     }
   }
 
@@ -53,6 +60,7 @@ class OpenHelper {
     NasService nas,
     RemoteEntry entry,
     List<RemoteEntry> siblings,
+    Object token,
   ) async {
     var target = entry;
     String? notice;
@@ -64,6 +72,7 @@ class OpenHelper {
         (progress) => nas.download(entry.path, onProgress: progress),
       );
       if (local == null || !context.mounted) return;
+      _release(token);
       await _open(
         context,
         OpenedDocument(localPath: local, displayName: entry.name, remotePath: entry.path),
@@ -96,6 +105,7 @@ class OpenHelper {
       (progress) => nas.download(target.path, onProgress: progress),
     );
     if (local == null || !context.mounted) return;
+    _release(token);
     await _open(
       context,
       OpenedDocument(localPath: local, displayName: target.name, remotePath: target.path),

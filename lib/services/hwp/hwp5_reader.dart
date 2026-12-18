@@ -7,13 +7,17 @@ import 'package:archive/archive.dart';
 import 'aes128.dart';
 import 'cfb.dart';
 import 'hwp_doc.dart';
+import 'hwp_password.dart';
 
 /// 한글 5.0 (.hwp) 읽기. 공개된 "한글 문서 파일 형식 5.0" 문서를 따른다.
 class Hwp5Reader {
-  Hwp5Reader._(this._cfb, this._compressed);
+  Hwp5Reader._(this._cfb, this._compressed, this._cipher);
 
   final CfbFile _cfb;
   final bool _compressed;
+
+  /// 암호 건 문서면 스트림을 푸는 열쇠
+  final HwpPasswordCipher? _cipher;
 
   final _charShapes = <_CharShape>[];
   final _paraShapes = <_ParaShape>[];
@@ -26,16 +30,39 @@ class Hwp5Reader {
   static const _tagParaHeader = 66, _tagParaText = 67, _tagParaCharShape = 68, _tagCtrlHeader = 71;
   static const _tagListHeader = 72, _tagPageDef = 73, _tagTable = 77, _tagPicture = 85;
 
-  static HwpDoc parse(Uint8List bytes) {
+  /// 암호가 걸린 한글 5.0 문서인지
+  static bool isEncrypted(Uint8List bytes) {
+    try {
+      final head = CfbFile.parse(bytes).read('FileHeader');
+      return head != null && head.length >= 40 && ByteData.sublistView(head).getUint32(36, Endian.little) & 2 != 0;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  /// 암호 건 문서는 [password]가 있어야 한다. 없으면 [HwpPasswordRequired], 틀리면 [HwpWrongPassword].
+  static HwpDoc parse(Uint8List bytes, {String? password}) {
     final cfb = CfbFile.parse(bytes);
     final head = cfb.read('FileHeader');
     if (head == null || head.length < 40 || !latin1.decode(head.sublist(0, 17), allowInvalid: true).startsWith('HWP Document File')) {
       throw const FormatException('한글 문서가 아니에요.');
     }
-    final flags = ByteData.sublistView(head).getUint32(36, Endian.little);
-    if (flags & 2 != 0) throw const FormatException('암호가 걸린 한글 문서는 열 수 없어요. 한글에서 암호를 풀고 저장해 주세요.');
+    final hd = ByteData.sublistView(head);
+    final flags = hd.getUint32(36, Endian.little);
+    final encrypted = flags & 2 != 0;
+    HwpPasswordCipher? cipher;
+    if (encrypted) {
+      // 한글 7.0(2007) 이후 방식(4)만 안다. 그보다 옛날 방식은 풀 수 없다.
+      final ver = head.length >= 48 ? hd.getUint32(44, Endian.little) : 0;
+      if (ver != 4) {
+        throw const FormatException('아주 옛날 한글에서 건 암호라 풀 수 없어요. 한글에서 암호를 풀고 저장해 주세요.');
+      }
+      if (password == null) throw const HwpPasswordRequired();
+      cipher = HwpPasswordCipher.fromPassword(password);
+    }
     final distributed = flags & 4 != 0;
-    final r = Hwp5Reader._(cfb, flags & 1 != 0);
+    final r = Hwp5Reader._(cfb, flags & 1 != 0, cipher);
+    if (encrypted) r._checkPassword();
     r._docInfo();
     final blocks = <HwpBlock>[];
     final dir = distributed ? 'ViewText' : 'BodyText';
@@ -47,9 +74,28 @@ class Hwp5Reader {
   }
 
   Uint8List _stream(String name) {
-    final raw = _cfb.read(name);
+    var raw = _cfb.read(name);
     if (raw == null) return Uint8List(0);
+    if (_cipher != null) raw = _cipher.decrypt(raw);
     return _compressed ? _inflate(raw) : raw;
+  }
+
+  /// 암호가 맞는지: 문서 정보(DocInfo)를 풀었을 때 압축이 제대로 풀리고
+  /// 첫 기록이 "문서 속성"(태그 16)이면 맞은 것
+  void _checkPassword() {
+    final raw = _cfb.read('DocInfo');
+    if (raw == null) throw const FormatException('한글 문서 정보가 없어요. 손상된 파일일 수 있어요.');
+    var data = _cipher!.decrypt(raw);
+    if (_compressed) {
+      try {
+        data = Uint8List.fromList(Inflate(data).getBytes());
+      } catch (_) {
+        throw const HwpWrongPassword();
+      }
+    }
+    if (data.length < 4 || ByteData.sublistView(data).getUint32(0, Endian.little) & 0x3FF != 16) {
+      throw const HwpWrongPassword();
+    }
   }
 
   /// 배포용 문서: 첫 레코드(256바이트)에서 열쇠를 꺼내 나머지를 AES-128로 푼다.
@@ -463,7 +509,8 @@ class Hwp5Reader {
       raw = alt == null ? null : _cfb.read(alt);
     }
     if (raw == null) return null;
-    final compress = b.compress == 1 || (b.compress == 0 && _compressed);
+    if (_cipher != null) raw = _cipher.decrypt(raw);
+    final compress = b.compress == 1 || (b.compress == 0 && _compressed) || (_cipher != null && _compressed);
     if (!compress || _looksLikeImage(raw)) return raw;
     final out = _inflate(raw);
     return _looksLikeImage(out) ? out : raw;

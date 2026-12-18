@@ -44,12 +44,17 @@ class _HwpViewerScreenState extends State<HwpViewerScreen> {
       final word = widget.document.displayName.toLowerCase().endsWith('.docx');
       final raw = await LocalFs.readBytes(widget.document.localPath);
       if (!mounted) return;
-      final bytes = word ? await unlockOfficeFile(context, raw, widget.document.displayName) : raw;
-      if (bytes == null) {
+      final HwpDoc? doc;
+      if (word) {
+        final bytes = await unlockOfficeFile(context, raw, widget.document.displayName);
+        doc = bytes == null ? null : await compute(DocxReader.parse, bytes);
+      } else {
+        doc = await openHwpFile(context, raw, widget.document.displayName);
+      }
+      if (doc == null) {
         if (mounted) setState(() => _error = officePasswordCancelled);
         return;
       }
-      final doc = await compute(word ? DocxReader.parse : readHwp, bytes);
       if (mounted) setState(() => _doc = doc);
     } on FormatException catch (e) {
       if (mounted) setState(() => _error = e.message);
