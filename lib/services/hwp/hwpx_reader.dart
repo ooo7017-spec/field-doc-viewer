@@ -5,6 +5,7 @@ import 'package:archive/archive.dart';
 import 'package:xml/xml.dart';
 
 import 'hwp_doc.dart';
+import 'hwp_password.dart';
 
 /// 한글 새 형식(.hwpx, OWPML) 읽기. 압축 파일 안의 XML이다.
 class HwpxReader {
@@ -18,18 +19,20 @@ class HwpxReader {
   double _pageWidth = 595, _marginL = 85, _marginR = 85;
   bool _pageSet = false;
 
-  static HwpDoc parse(Uint8List bytes) {
-    final Archive zip;
+  /// 암호 건 문서는 [password]가 있어야 한다. 없으면 [HwpPasswordRequired], 틀리면 [HwpWrongPassword].
+  static HwpDoc parse(Uint8List bytes, {String? password}) {
+    Archive zip;
     try {
       zip = ZipDecoder().decodeBytes(bytes);
     } catch (_) {
       throw const FormatException('한글(HWPX) 파일을 열 수 없어요. 손상된 파일일 수 있어요.');
     }
-    final r = HwpxReader._(zip);
     // 암호 건 HWPX는 본문이 암호화되어 manifest에 암호 정보가 들어 있다
-    if (r._text('META-INF/manifest.xml')?.contains('encryption-data') ?? false) {
-      throw const FormatException('암호가 걸린 한글 문서는 아직 열 수 없어요. 한글에서 암호를 풀고 저장해 주세요.');
+    if (HwpxCrypto.isEncrypted(zip)) {
+      if (password == null) throw const HwpPasswordRequired();
+      zip = HwpxCrypto.decrypt(zip, password);
     }
+    final r = HwpxReader._(zip);
     r._header();
     r._manifest();
     final sections = zip.files
