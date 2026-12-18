@@ -2,6 +2,9 @@ import 'package:intl/intl.dart';
 import 'package:material_ui/material_ui.dart';
 
 import '../models/annotation.dart';
+import '../models/manual.dart';
+import '../screens/manual_screens.dart';
+import 'memo_images.dart';
 
 const _sticky = Color(0xFFFFF4B8);
 const _ink = Color(0xFF16202B);
@@ -135,6 +138,14 @@ Future<PinAction?> showPinNote(BuildContext context, PinNote pin, int pageIndex,
                   child: SelectableText(pin.text, style: const TextStyle(fontSize: 17, height: 1.5, color: _ink)),
                 ),
               ),
+              if (pin.images.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                MemoImageStrip(images: pin.images, height: 110),
+              ],
+              if (pin.refs.isNotEmpty) ...[
+                const SizedBox(height: 6),
+                ManualRefLinks(refs: pin.refs),
+              ],
               const SizedBox(height: 8),
               if (editable)
                 Row(mainAxisAlignment: MainAxisAlignment.end, children: [
@@ -160,23 +171,109 @@ Future<PinAction?> showPinNote(BuildContext context, PinNote pin, int pageIndex,
 }
 
 /// 메모 글 입력 창 (핀·글자 공용).
-Future<String?> askMemoText(BuildContext context, {String title = '메모', String initial = ''}) {
+Future<String?> askMemoText(BuildContext context, {String title = '메모', String initial = ''}) async {
+  final r = await askMemoContent(context, title: title, initial: initial, allowImages: false);
+  return r?.text;
+}
+
+/// 메모 입력 결과: 글 + 붙인 그림(앱 폴더 기준 경로).
+class MemoContent {
+  MemoContent(this.text, this.images, [this.refs = const []]);
+  final String text;
+  final List<String> images;
+
+  /// 해설서 출처 (핀 메모만)
+  final List<ManualRef> refs;
+}
+
+/// 메모 글 입력 창. "해설서에서 찾기"로 해설서 글·그림을 넣을 수 있다.
+/// [allowImages] 가 false 면 그림 대신 그림 설명 글만 넣는다 (글자 메모).
+Future<MemoContent?> askMemoContent(
+  BuildContext context, {
+  String title = '메모',
+  String initial = '',
+  List<String> initialImages = const [],
+  List<ManualRef> initialRefs = const [],
+  bool allowImages = true,
+}) {
   final c = TextEditingController(text: initial);
-  return showDialog<String>(
+  final images = [...initialImages];
+  final refs = [...initialRefs];
+  return showDialog<MemoContent>(
     context: context,
-    builder: (ctx) => AlertDialog(
-      title: Text(title),
-      content: TextField(
-        controller: c,
-        autofocus: true,
-        minLines: 3,
-        maxLines: 8,
-        decoration: const InputDecoration(hintText: '예: 경사로 기울기 1/12 확인 필요', border: OutlineInputBorder()),
-      ),
-      actions: [
-        TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('취소')),
-        FilledButton(onPressed: () => Navigator.pop(ctx, c.text), child: const Text('확인')),
-      ],
+    builder: (ctx) => StatefulBuilder(
+      builder: (ctx, setState) {
+        Future<void> fromManual() async {
+          final clip = await Navigator.of(ctx).push<ManualClip>(MaterialPageRoute(
+            builder: (_) => ManualSearchScreen(pick: true, allowImages: allowImages),
+          ));
+          if (clip == null) return;
+          String? img;
+          if (clip.imagePath != null) {
+            try {
+              img = await MemoImages.addFromFile(clip.imagePath!);
+            } catch (_) {}
+          }
+          setState(() {
+            // 핀 메모: 고른 글만 넣고 출처는 따로(오른쪽 아래). 글자 메모: 글 끝에 출처 한 줄
+            final add = allowImages ? clip.text.trim() : clip.textWithSource;
+            final cur = c.text.trimRight();
+            if (add.isNotEmpty) c.text = cur.isEmpty ? add : '$cur\n\n$add';
+            c.selection = TextSelection.collapsed(offset: c.text.length);
+            if (img != null && !images.contains(img)) images.add(img);
+            if (allowImages && !refs.any((r) => r.id == clip.ref.id && r.edition == clip.ref.edition && r.page == clip.ref.page)) {
+              refs.add(clip.ref);
+            }
+          });
+        }
+
+        return AlertDialog(
+          title: Text(title),
+          content: SizedBox(
+            width: 480,
+            child: Column(mainAxisSize: MainAxisSize.min, crossAxisAlignment: CrossAxisAlignment.stretch, children: [
+              TextField(
+                controller: c,
+                autofocus: initial.isEmpty,
+                minLines: 3,
+                maxLines: 10,
+                decoration: const InputDecoration(hintText: '예: 경사로 기울기 1/12 확인 필요', border: OutlineInputBorder()),
+              ),
+              if (images.isNotEmpty) ...[
+                const SizedBox(height: 8),
+                MemoImageStrip(images: images, onRemove: (p) => setState(() => images.remove(p))),
+              ],
+              for (final r in [...refs])
+                Row(mainAxisAlignment: MainAxisAlignment.end, children: [
+                  Flexible(
+                    child: Text('※ ${r.label}',
+                        style: const TextStyle(fontSize: 12, color: Color(0xFF3D5A80)), overflow: TextOverflow.ellipsis),
+                  ),
+                  IconButton(
+                    tooltip: '출처 빼기',
+                    visualDensity: VisualDensity.compact,
+                    iconSize: 16,
+                    onPressed: () => setState(() => refs.remove(r)),
+                    icon: const Icon(Icons.close),
+                  ),
+                ]),
+              const SizedBox(height: 4),
+              Align(
+                alignment: Alignment.centerLeft,
+                child: TextButton.icon(
+                  onPressed: fromManual,
+                  icon: const Icon(Icons.menu_book_outlined, size: 20),
+                  label: const Text('해설서에서 찾아 넣기'),
+                ),
+              ),
+            ]),
+          ),
+          actions: [
+            TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('취소')),
+            FilledButton(onPressed: () => Navigator.pop(ctx, MemoContent(c.text, images, refs)), child: const Text('확인')),
+          ],
+        );
+      },
     ),
   );
 }

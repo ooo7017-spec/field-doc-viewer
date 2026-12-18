@@ -59,3 +59,7 @@ key.properties
 
 # Cloudflare 로컬 시험 (wrangler pages dev)
 .wrangler/
+
+# 해설서 변환 결과
+manual-converter/out/
+__pycache__/
