@@ -274,6 +274,11 @@ class _NasBrowserState extends State<_NasBrowser> {
   final _scroll = ScrollController();
   Timer? _saveScroll;
 
+  /// 지나온 폴더 (뒤로 버튼) / 뒤로 갔다가 다시 갈 폴더 (앞으로 버튼).
+  /// 아이패드(웹)는 기기 뒤로 버튼이 없어 목록 위 버튼으로 폴더를 오간다.
+  final List<String> _back = [];
+  final List<String> _forward = [];
+
   /// 폴더마다 내려 본 위치 (같은 창 안에서 폴더를 오갈 때)
   static final Map<String, double> _offsets = {};
 
@@ -291,7 +296,7 @@ class _NasBrowserState extends State<_NasBrowser> {
       final off = (saved['offset'] as num?)?.toDouble();
       if (off != null) _offsets[dir] = off;
     } catch (_) {}
-    _load(dir, fallbackToRoot: true);
+    _load(dir, fallbackToRoot: true, record: false);
   }
 
   @override
@@ -312,7 +317,9 @@ class _NasBrowserState extends State<_NasBrowser> {
     AppState.instance.store.setUiString(_key, jsonEncode({'dir': _dir, 'offset': _offsets[_dir] ?? 0}));
   }
 
-  Future<void> _load(String dir, {bool fallbackToRoot = false}) async {
+  /// [record]: 다른 폴더로 옮겨 가면 지금 폴더를 '뒤로' 기록에 넣고 '앞으로' 기록은 비운다.
+  /// 뒤로·앞으로 버튼은 기록을 직접 옮기므로 false로 부른다.
+  Future<bool> _load(String dir, {bool fallbackToRoot = false, bool record = true}) async {
     if (_scroll.hasClients) _offsets[_dir] = _scroll.offset;
     setState(() {
       _loading = true;
@@ -320,8 +327,12 @@ class _NasBrowserState extends State<_NasBrowser> {
     });
     try {
       final list = await widget.nas.list(dir);
-      if (!mounted) return;
+      if (!mounted) return false;
       setState(() {
+        if (record && dir != _dir) {
+          _back.add(_dir);
+          _forward.clear();
+        }
         _dir = dir;
         _entries = list;
       });
@@ -332,15 +343,16 @@ class _NasBrowserState extends State<_NasBrowser> {
         if (!_scroll.hasClients) return;
         _scroll.jumpTo(off.clamp(0, _scroll.position.maxScrollExtent));
       });
+      return true;
     } catch (e) {
-      if (!mounted) return;
+      if (!mounted) return false;
       // 기억해 둔 폴더가 없어졌으면 맨 위에서 다시
       if (fallbackToRoot && dir != '/') {
         _loading = false;
-        await _load('/');
-        return;
+        return _load('/', record: false);
       }
       setState(() => _error = e.toString());
+      return false;
     } finally {
       if (mounted) setState(() => _loading = false);
     }
@@ -362,6 +374,49 @@ class _NasBrowserState extends State<_NasBrowser> {
     if (segs.isEmpty) return '/';
     segs.removeLast();
     return segs.isEmpty ? '/' : '/${segs.join('/')}/';
+  }
+
+  /// 뒤로: 바로 전에 보던 폴더로
+  Future<void> _goBack() async {
+    if (_back.isEmpty || _loading) return;
+    final from = _dir;
+    final to = _back.last;
+    if (await _load(to, record: false)) {
+      setState(() {
+        _back.removeLast();
+        _forward.add(from);
+      });
+    }
+  }
+
+  /// 앞으로: 뒤로 가기 전에 보던 폴더로
+  Future<void> _goForward() async {
+    if (_forward.isEmpty || _loading) return;
+    final from = _dir;
+    final to = _forward.last;
+    if (await _load(to, record: false)) {
+      setState(() {
+        _forward.removeLast();
+        _back.add(from);
+      });
+    }
+  }
+
+  /// 목록 위 폴더 이동 버튼 (뒤로 · 앞으로 · 위 폴더)
+  Widget _navButtons() {
+    Widget btn(IconData icon, String tip, VoidCallback? onTap) => IconButton(
+          tooltip: tip,
+          onPressed: onTap,
+          icon: Icon(icon, size: 22),
+          visualDensity: VisualDensity.compact,
+          color: const Color(0xFF1F5FD1),
+          disabledColor: const Color(0xFFC2CAD3),
+        );
+    return Row(mainAxisSize: MainAxisSize.min, children: [
+      btn(Icons.arrow_back, '뒤로 (전에 보던 폴더)', _back.isEmpty ? null : _goBack),
+      btn(Icons.arrow_forward, '앞으로', _forward.isEmpty ? null : _goForward),
+      btn(Icons.arrow_upward, '위 폴더', _dir == '/' ? null : () => _load(_parent)),
+    ]);
   }
 
   @override
@@ -397,7 +452,20 @@ class _NasBrowserState extends State<_NasBrowser> {
         ),
         SizedBox(
           height: 48,
-          child: ListView.separated(
+          child: Row(children: [
+            Padding(padding: const EdgeInsets.only(left: 4), child: _navButtons()),
+            Container(width: 1, height: 24, color: const Color(0xFFDDE3EA)),
+            Expanded(child: _crumbList(crumbs)),
+          ]),
+        ),
+        if (_loading) const LinearProgressIndicator(minHeight: 2),
+        Expanded(child: _body()),
+      ],
+    );
+  }
+
+  /// 경로 (NAS > 폴더 > 폴더)
+  Widget _crumbList(List<(String, String)> crumbs) => ListView.separated(
             padding: const EdgeInsets.symmetric(horizontal: 8),
             scrollDirection: Axis.horizontal,
             itemCount: crumbs.length,
@@ -406,13 +474,7 @@ class _NasBrowserState extends State<_NasBrowser> {
               onPressed: i == crumbs.length - 1 ? null : () => _load(crumbs[i].$2),
               child: Text(crumbs[i].$1),
             ),
-          ),
-        ),
-        if (_loading) const LinearProgressIndicator(minHeight: 2),
-        Expanded(child: _body()),
-      ],
-    );
-  }
+          );
 
   Widget _body() {
     if (_error != null) {
