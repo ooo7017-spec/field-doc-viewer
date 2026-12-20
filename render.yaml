@@ -15,6 +15,6 @@ services:
       - key: MAX_UPLOAD_MB
         value: "30"
       - key: CONVERT_TIMEOUT
-        value: "300"
+        value: "600"
       - key: CONVERTS_PER_HOUR
         value: "30"

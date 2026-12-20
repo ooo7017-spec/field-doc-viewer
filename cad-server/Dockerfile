@@ -12,10 +12,9 @@ RUN git clone --filter=blob:none https://github.com/LibreDWG/libredwg.git . \
 RUN sh autogen.sh \
     && ./configure --prefix=/opt/libredwg --disable-bindings --disable-docs --disable-werror --disable-static \
     && make -j2 -C src \
-    && make -j2 -C programs dwg2dxf \
-    && make -C src install \
-    && install -m 755 programs/.libs/dwg2dxf /opt/libredwg/bin/dwg2dxf 2>/dev/null \
-       || install -m 755 programs/dwg2dxf /opt/libredwg/bin/dwg2dxf
+    && make -j2 -C programs dwg2dxf
+RUN make -C src install \
+    && install -D -m 755 programs/.libs/dwg2dxf /opt/libredwg/bin/dwg2dxf
 
 # 2단계: 실행 이미지 (파이썬 + 나눔 글꼴)
 FROM ubuntu:24.04
