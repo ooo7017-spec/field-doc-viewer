@@ -1,6 +1,6 @@
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 from pathlib import Path
 
 
@@ -11,15 +11,26 @@ class ConvertError(Exception):
 @dataclass
 class ConvertOptions:
     color: str = "gray"  # gray(회색조 출력, PC 변환기와 같음) | color | black
-    pages: str = "all"  # all(모델+배치) | model | layouts
+    pages: str = "auto"  # auto(PC 변환기 규칙) | model | layouts | all
     timeout: int = 120  # 초
+
+
+@dataclass
+class ConvertResult:
+    pages: list = field(default_factory=list)  # [{"label": "도곽 01", "paper": "A1 1/100"}, ...]
+    mode: str = ""  # layouts | frames | whole
+    xrefs: list = field(default_factory=list)  # 찾아서 넣은 외부참조 파일 이름
+    missing_xrefs: list = field(default_factory=list)  # 못 찾은 외부참조 이름
 
 
 class Engine:
     name = "base"
 
-    def convert(self, src: Path, out_pdf: Path, workdir: Path, opts: ConvertOptions) -> None:
-        """src(DWG/DXF)를 out_pdf로 바꾼다. 임시 파일은 workdir 안에만 만든다."""
+    def convert(self, src: Path, files_dir: Path, out_pdf: Path, workdir: Path, opts: ConvertOptions) -> ConvertResult:
+        """src(DWG/DXF)를 out_pdf로 바꾼다.
+
+        files_dir: 함께 올린 외부참조 파일들(이름으로 찾음). 임시 파일은 workdir 안에만 만든다.
+        """
         raise NotImplementedError
 
     def version(self) -> str:

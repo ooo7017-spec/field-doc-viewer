@@ -28,7 +28,7 @@ ENV PATH=/opt/venv/bin:/opt/libredwg/bin:$PATH \
     PYTHONDONTWRITEBYTECODE=1 \
     PYTHONUNBUFFERED=1 \
     CAD_ENGINE=libredwg \
-    MAX_UPLOAD_MB=30
+    MAX_UPLOAD_MB=60
 WORKDIR /srv
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
