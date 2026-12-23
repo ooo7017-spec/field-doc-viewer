@@ -230,6 +230,7 @@ async def convert(
                 "X-Convert-Info": quote(json.dumps({
                     "mode": res.mode, "pages": res.pages,
                     "xrefs": res.xrefs, "missing_xrefs": res.missing_xrefs,
+                    "fonts_replaced": res.fonts_replaced,
                 }, ensure_ascii=False)),
                 "Cache-Control": "no-store",
             },

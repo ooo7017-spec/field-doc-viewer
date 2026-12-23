@@ -335,6 +335,63 @@ def has_content(lay) -> bool:
     return False
 
 
+# 서버에 없는 글꼴은 모두 나눔고딕으로 그린다(위 DEFAULT_FONTS). 맑은 고딕·굴림 같은 MS 글꼴은
+# 재배포가 안 돼 서버에 넣을 수 없다. CAD 한글 SHX(whgtxt 등)는 글자 칸이 정사각형(폭 ≈ 높이)인데
+# 나눔고딕 한글은 같은 높이에서 약 1.27배 넓어 표·치수에서 넘치므로, SHX 글꼴 자리만 폭을 0.8배로 줄인다.
+SHX_WIDTH = 0.8
+# 바탕·명조 계열(삐침 있는 글꼴)은 나눔명조로 바꿔 모양을 비슷하게
+SERIF_HINTS = ("batang", "바탕", "myeongjo", "명조", "gungsuh", "궁서", "h2mjsm", "hymjre", "times")
+
+
+def substitute_fonts(doc) -> list[str]:
+    """서버에 없어 나눔고딕으로 바꿔 그리는 글꼴 이름 목록을 돌려주고, SHX 자리는 글자 폭을 맞춘다."""
+    from ezdxf.fonts import fonts
+
+    replaced: list[str] = []
+    shx_styles: set[str] = set()
+    used: set[str] = set()  # 실제로 쓰인 글자 스타일만 알려 준다
+    for e in doc.entitydb.values():
+        try:
+            t = e.dxftype()
+            if t in ("TEXT", "MTEXT", "ATTRIB", "ATTDEF"):
+                used.add(e.dxf.get("style", "Standard").lower())
+            elif t == "DIMENSION":
+                ds = doc.dimstyles.get(e.dxf.get("dimstyle", "Standard"))
+                used.add((ds.dxf.get("dimtxsty", "Standard") if ds else "Standard").lower())
+        except Exception:
+            pass
+    for st in doc.styles:
+        names = [st.dxf.get("font", "") or "", st.dxf.get("bigfont", "") or ""]
+        is_shx = False
+        for raw in names:
+            name = re.split(r"[\\/]", raw.strip())[-1]
+            if not name:
+                continue
+            ext = name.rsplit(".", 1)[-1].lower() if "." in name else ""
+            if ext in ("shx", ""):
+                is_shx = True
+            elif fonts.font_manager.has_font(name):
+                continue
+            elif raw is names[0] and any(h in name.lower() for h in SERIF_HINTS):
+                st.dxf.font = "NanumMyeongjo.ttf"
+            if name not in replaced and (st.dxf.name or "").lower() in used:
+                replaced.append(name)
+        if is_shx and st.dxf.name:
+            shx_styles.add(st.dxf.name.lower())
+            try:
+                st.dxf.width = (st.dxf.get("width", 1) or 1) * SHX_WIDTH  # MTEXT·치수 글자
+            except Exception:
+                pass
+    if shx_styles:
+        for e in doc.entitydb.values():
+            try:
+                if e.dxftype() in ("TEXT", "ATTRIB", "ATTDEF") and e.dxf.get("style", "Standard").lower() in shx_styles:
+                    e.dxf.width = (e.dxf.get("width", 1) or 1) * SHX_WIDTH
+            except Exception:
+                pass
+    return replaced
+
+
 def prepare(doc, color: str) -> None:
     # 출력 안 하는 레이어(Defpoints, 플롯 끔)는 숨김 — CAD에서 인쇄할 때와 같게
     for layer in doc.layers:
@@ -409,6 +466,10 @@ def main() -> None:
     res.bind_all(doc)
     info["missing_xrefs"], info["xrefs"] = res.missing, res.found
     prepare(doc, color)
+    try:
+        info["fonts_replaced"] = substitute_fonts(doc)
+    except Exception as exc:
+        log(f"fonts: {exc!r}")
 
     cfg = config.Configuration(
         background_policy=config.BackgroundPolicy.WHITE,

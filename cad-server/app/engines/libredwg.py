@@ -78,4 +78,5 @@ class LibreDwgEngine(Engine):
         return ConvertResult(
             pages=d.get("pages", []), mode=d.get("mode", ""),
             xrefs=d.get("xrefs", []), missing_xrefs=d.get("missing_xrefs", []),
+            fonts_replaced=d.get("fonts_replaced", []),
         )

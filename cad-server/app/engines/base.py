@@ -21,6 +21,7 @@ class ConvertResult:
     mode: str = ""  # layouts | frames | whole
     xrefs: list = field(default_factory=list)  # 찾아서 넣은 외부참조 파일 이름
     missing_xrefs: list = field(default_factory=list)  # 못 찾은 외부참조 이름
+    fonts_replaced: list = field(default_factory=list)  # 서버에 없어 나눔고딕으로 바꾼 글꼴
 
 
 class Engine:

@@ -114,6 +114,9 @@ $("go").addEventListener("click", async () => {
     if (info.missing_xrefs && info.missing_xrefs.length) {
       extra += `<div class="warn">외부참조 <b>${info.missing_xrefs.map(esc).join(", ")}</b>를 못 찾아서 그 부분은 빠졌어요. 이 파일을 ②에 함께 골라 다시 바꿔 주세요.</div>`;
     }
+    if (info.fonts_replaced && info.fonts_replaced.length) {
+      extra += `<div class="pages">글꼴 ${info.fonts_replaced.map(esc).join(", ")}은(는) 서버에 없어 나눔고딕으로 바꿔 그렸어요.</div>`;
+    }
     if (info.pages && info.pages.length) {
       const how = { frames: "모델에서 도곽을 찾아 도곽마다 한 장", whole: "도곽을 못 찾아 모델 전체를 한 장", layouts: "배치마다 한 장" }[String(info.mode).split("+")[0]] || "";
       extra += `<div class="pages">${info.pages.length}쪽 · ${esc(how)}<br>` + info.pages.map((p) => `${esc(p.label)} (${esc(p.paper)})`).join(", ") + `</div>`;
