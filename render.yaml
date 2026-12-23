@@ -1,0 +1,20 @@
+# Render 무료 서버 설정 (CAD→PDF 변환 시험 서버). 코드: cad-server/
+services:
+  - type: web
+    name: field-doc-cad
+    runtime: docker
+    plan: free
+    region: singapore
+    rootDir: cad-server
+    dockerfilePath: ./Dockerfile
+    dockerContext: .
+    healthCheckPath: /health
+    envVars:
+      - key: CAD_ENGINE
+        value: libredwg
+      - key: MAX_UPLOAD_MB
+        value: "30"
+      - key: CONVERT_TIMEOUT
+        value: "600"
+      - key: CONVERTS_PER_HOUR
+        value: "30"

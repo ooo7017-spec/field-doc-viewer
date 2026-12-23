@@ -1,0 +1,104 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>도면 PDF 변환 (시험)</title>
+<style>
+  body { font-family: system-ui, -apple-system, "Apple SD Gothic Neo", "Noto Sans KR", sans-serif; margin: 0; background: #f4f5f7; color: #1d1f23; }
+  main { max-width: 520px; margin: 0 auto; padding: 24px 16px; }
+  h1 { font-size: 22px; margin: 0 0 6px; }
+  p.sub { margin: 0 0 20px; color: #5b6070; font-size: 14px; }
+  .card { background: #fff; border-radius: 14px; padding: 18px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
+  label.pick { display: block; border: 2px dashed #b9c0cc; border-radius: 12px; padding: 28px 12px; text-align: center; cursor: pointer; font-size: 16px; }
+  label.pick.has { border-color: #2f6fed; background: #f1f5ff; }
+  input[type=file] { display: none; }
+  .row { display: flex; gap: 10px; margin-top: 14px; }
+  .row label { flex: 1; font-size: 13px; color: #5b6070; }
+  select { width: 100%; margin-top: 4px; padding: 10px; font-size: 15px; border-radius: 8px; border: 1px solid #c9ced8; background: #fff; }
+  button { width: 100%; margin-top: 16px; padding: 14px; font-size: 17px; font-weight: 600; border: 0; border-radius: 10px; background: #2f6fed; color: #fff; }
+  button:disabled { background: #9db6ee; }
+  #msg { margin-top: 14px; font-size: 15px; min-height: 22px; }
+  #msg.bad { color: #c62828; }
+  a.dl { display: block; margin-top: 10px; text-align: center; padding: 12px; border-radius: 10px; background: #e8f0fe; color: #1a4fc4; font-weight: 600; text-decoration: none; }
+  .note { margin-top: 18px; font-size: 12px; color: #7a8090; line-height: 1.6; }
+</style>
+</head>
+<body>
+<main>
+  <h1>도면 PDF 변환 (시험)</h1>
+  <p class="sub">DWG·DXF 파일을 올리면 PDF로 바꿔 드려요.</p>
+  <div class="card">
+    <label class="pick" id="pick">파일 고르기 (DWG, DXF · {{MAX_MB}}MB까지)
+      <input type="file" id="file" accept=".dwg,.dxf">
+    </label>
+    <div class="row">
+      <label>색
+        <select id="color">
+          <option value="gray">회색조 (출력용)</option>
+          <option value="color">원래 색</option>
+          <option value="black">모두 검정</option>
+        </select>
+      </label>
+      <label>페이지
+        <select id="pages">
+          <option value="all">모델 + 배치</option>
+          <option value="model">모델만</option>
+          <option value="layouts">배치만</option>
+        </select>
+      </label>
+    </div>
+    <button id="go" disabled>PDF로 바꾸기</button>
+    <div id="msg"></div>
+    <div id="out"></div>
+  </div>
+  <p class="note">
+    올린 파일과 만든 PDF는 변환이 끝나면 서버에서 바로 지워요.<br>
+    시험용 무료 서버라 처음 접속할 때 깨어나는 데 1분쯤 걸릴 수 있어요.<br>
+    무료 엔진(LibreDWG)이라 일부 글꼴·해치·외부참조는 원본과 다르게 보일 수 있어요.
+  </p>
+</main>
+<script>
+const $ = (id) => document.getElementById(id);
+let url = null;
+$("file").addEventListener("change", () => {
+  const f = $("file").files[0];
+  $("pick").firstChild.textContent = f ? f.name : "파일 고르기";
+  $("pick").classList.toggle("has", !!f);
+  $("go").disabled = !f;
+  $("out").innerHTML = ""; $("msg").textContent = ""; $("msg").className = "";
+});
+$("go").addEventListener("click", async () => {
+  const f = $("file").files[0];
+  if (!f) return;
+  if (f.size > {{MAX_MB}} * 1024 * 1024) { show("파일이 너무 커요. {{MAX_MB}}MB까지 올릴 수 있어요.", true); return; }
+  const fd = new FormData();
+  fd.append("file", f); fd.append("color", $("color").value); fd.append("pages", $("pages").value);
+  $("go").disabled = true; $("out").innerHTML = "";
+  const t0 = Date.now();
+  const timer = setInterval(() => show(`바꾸는 중… ${Math.round((Date.now() - t0) / 1000)}초`), 500);
+  try {
+    const res = await fetch("convert", { method: "POST", body: fd });
+    if (!res.ok) {
+      let m = "변환하지 못했어요.";
+      try { m = (await res.json()).error || m; } catch (_) {}
+      throw new Error(m);
+    }
+    const blob = await res.blob();
+    if (url) URL.revokeObjectURL(url);
+    url = URL.createObjectURL(blob);
+    const name = f.name.replace(/\.[^.]+$/, "") + ".pdf";
+    clearInterval(timer);
+    show(`완료 (${((Date.now() - t0) / 1000).toFixed(1)}초, ${(blob.size / 1024 / 1024).toFixed(1)}MB)`);
+    $("out").innerHTML = `<a class="dl" href="${url}" target="_blank">PDF 열기</a><a class="dl" href="${url}" download="${name.replace(/"/g, "")}">PDF 내려받기</a>`;
+  } catch (e) {
+    clearInterval(timer);
+    show(e.message === "Failed to fetch" ? "서버에 연결하지 못했어요. 잠시 뒤 다시 해 주세요." : e.message, true);
+  } finally {
+    $("go").disabled = false;
+  }
+});
+function show(t, bad) { $("msg").textContent = t; $("msg").className = bad ? "bad" : ""; }
+</script>
+</body>
+</html>
