@@ -13,8 +13,8 @@ services:
       - key: CAD_ENGINE
         value: libredwg
       - key: MAX_UPLOAD_MB
-        value: "30"
+        value: "60"
       - key: CONVERT_TIMEOUT
         value: "600"
       - key: CONVERTS_PER_HOUR
-        value: "30"
+        value: "60"

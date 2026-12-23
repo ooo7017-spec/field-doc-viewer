@@ -12,6 +12,10 @@
   .card { background: #fff; border-radius: 14px; padding: 18px; box-shadow: 0 1px 3px rgba(0,0,0,.08); }
   label.pick { display: block; border: 2px dashed #b9c0cc; border-radius: 12px; padding: 28px 12px; text-align: center; cursor: pointer; font-size: 16px; }
   label.pick.has { border-color: #2f6fed; background: #f1f5ff; }
+  label.pick.small { margin-top: 10px; padding: 16px 12px; font-size: 14px; }
+  p.hint { margin: 8px 2px 0; font-size: 12px; color: #7a8090; line-height: 1.5; }
+  .warn { margin-top: 10px; padding: 10px 12px; border-radius: 8px; background: #fff4e5; color: #8a4b00; font-size: 14px; line-height: 1.5; }
+  .pages { margin-top: 8px; font-size: 13px; color: #5b6070; }
   input[type=file] { display: none; }
   .row { display: flex; gap: 10px; margin-top: 14px; }
   .row label { flex: 1; font-size: 13px; color: #5b6070; }
@@ -29,9 +33,13 @@
   <h1>도면 PDF 변환 (시험)</h1>
   <p class="sub">DWG·DXF 파일을 올리면 PDF로 바꿔 드려요.</p>
   <div class="card">
-    <label class="pick" id="pick">파일 고르기 (DWG, DXF · {{MAX_MB}}MB까지)
+    <label class="pick" id="pick"><span>① 도면 고르기 (DWG, DXF)</span>
       <input type="file" id="file" accept=".dwg,.dxf">
     </label>
+    <label class="pick small" id="xpick"><span>② 외부참조 파일 (선택, 여러 개 또는 ZIP)</span>
+      <input type="file" id="xfiles" accept=".dwg,.dxf,.zip" multiple>
+    </label>
+    <p class="hint">도곽 등 외부참조가 있으면 그 파일도 함께 골라 주세요. 도면 폴더를 ZIP으로 묶어 올려도 돼요. 모두 합쳐 {{MAX_MB}}MB까지.</p>
     <div class="row">
       <label>색
         <select id="color">
@@ -42,9 +50,10 @@
       </label>
       <label>페이지
         <select id="pages">
-          <option value="all">모델 + 배치</option>
-          <option value="model">모델만</option>
+          <option value="auto">자동 (PC 변환기와 같게)</option>
+          <option value="model">모델 (도곽별)</option>
           <option value="layouts">배치만</option>
+          <option value="all">모델 + 배치</option>
         </select>
       </label>
     </div>
@@ -54,8 +63,9 @@
   </div>
   <p class="note">
     올린 파일과 만든 PDF는 변환이 끝나면 서버에서 바로 지워요.<br>
+    배치에 그린 도면은 배치마다, 모델에만 그린 도면은 도곽마다 한 장씩 나와요(A1 1/100처럼 표준 크기 도곽은 그 축척 그대로).<br>
     시험용 무료 서버라 처음 접속할 때 깨어나는 데 1분쯤 걸릴 수 있어요.<br>
-    무료 엔진(LibreDWG)이라 일부 글꼴·해치·외부참조는 원본과 다르게 보일 수 있어요.
+    무료 엔진(LibreDWG)이라 일부 글꼴·해치는 원본과 다르게 보일 수 있어요.
   </p>
 </main>
 <script>
@@ -63,17 +73,25 @@ const $ = (id) => document.getElementById(id);
 let url = null;
 $("file").addEventListener("change", () => {
   const f = $("file").files[0];
-  $("pick").firstChild.textContent = f ? f.name : "파일 고르기";
+  $("pick").firstElementChild.textContent = f ? "① " + f.name : "① 도면 고르기 (DWG, DXF)";
   $("pick").classList.toggle("has", !!f);
   $("go").disabled = !f;
   $("out").innerHTML = ""; $("msg").textContent = ""; $("msg").className = "";
 });
+$("xfiles").addEventListener("change", () => {
+  const n = $("xfiles").files.length;
+  $("xpick").firstElementChild.textContent = n ? `② 외부참조 ${n}개: ` + [...$("xfiles").files].map(f => f.name).join(", ") : "② 외부참조 파일 (선택, 여러 개 또는 ZIP)";
+  $("xpick").classList.toggle("has", n > 0);
+});
+const esc = (t) => String(t).replace(/[&<>"]/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;" }[c]));
 $("go").addEventListener("click", async () => {
   const f = $("file").files[0];
   if (!f) return;
-  if (f.size > {{MAX_MB}} * 1024 * 1024) { show("파일이 너무 커요. {{MAX_MB}}MB까지 올릴 수 있어요.", true); return; }
+  const xs = [...$("xfiles").files];
+  const total = xs.reduce((a, x) => a + x.size, f.size);
+  if (total > {{MAX_MB}} * 1024 * 1024) { show("파일이 너무 커요. {{MAX_MB}}MB까지 올릴 수 있어요.", true); return; }
   const fd = new FormData();
-  fd.append("file", f); fd.append("color", $("color").value); fd.append("pages", $("pages").value);
+  fd.append("file", f); xs.forEach((x) => fd.append("xrefs", x)); fd.append("color", $("color").value); fd.append("pages", $("pages").value);
   $("go").disabled = true; $("out").innerHTML = "";
   const t0 = Date.now();
   const timer = setInterval(() => show(`바꾸는 중… ${Math.round((Date.now() - t0) / 1000)}초`), 500);
@@ -84,13 +102,26 @@ $("go").addEventListener("click", async () => {
       try { m = (await res.json()).error || m; } catch (_) {}
       throw new Error(m);
     }
+    let info = {};
+    try { info = JSON.parse(decodeURIComponent(res.headers.get("X-Convert-Info") || "")); } catch (_) {}
     const blob = await res.blob();
     if (url) URL.revokeObjectURL(url);
     url = URL.createObjectURL(blob);
     const name = f.name.replace(/\.[^.]+$/, "") + ".pdf";
     clearInterval(timer);
     show(`완료 (${((Date.now() - t0) / 1000).toFixed(1)}초, ${(blob.size / 1024 / 1024).toFixed(1)}MB)`);
-    $("out").innerHTML = `<a class="dl" href="${url}" target="_blank">PDF 열기</a><a class="dl" href="${url}" download="${name.replace(/"/g, "")}">PDF 내려받기</a>`;
+    let extra = "";
+    if (info.missing_xrefs && info.missing_xrefs.length) {
+      extra += `<div class="warn">외부참조 <b>${info.missing_xrefs.map(esc).join(", ")}</b>를 못 찾아서 그 부분은 빠졌어요. 이 파일을 ②에 함께 골라 다시 바꿔 주세요.</div>`;
+    }
+    if (info.fonts_replaced && info.fonts_replaced.length) {
+      extra += `<div class="pages">글꼴 ${info.fonts_replaced.map(esc).join(", ")}은(는) 서버에 없어 나눔고딕으로 바꿔 그렸어요.</div>`;
+    }
+    if (info.pages && info.pages.length) {
+      const how = { frames: "모델에서 도곽을 찾아 도곽마다 한 장", whole: "도곽을 못 찾아 모델 전체를 한 장", layouts: "배치마다 한 장" }[String(info.mode).split("+")[0]] || "";
+      extra += `<div class="pages">${info.pages.length}쪽 · ${esc(how)}<br>` + info.pages.map((p) => `${esc(p.label)} (${esc(p.paper)})`).join(", ") + `</div>`;
+    }
+    $("out").innerHTML = extra + `<a class="dl" href="${url}" target="_blank">PDF 열기</a><a class="dl" href="${url}" download="${name.replace(/"/g, "")}">PDF 내려받기</a>`;
   } catch (e) {
     clearInterval(timer);
     show(e.message === "Failed to fetch" ? "서버에 연결하지 못했어요. 잠시 뒤 다시 해 주세요." : e.message, true);

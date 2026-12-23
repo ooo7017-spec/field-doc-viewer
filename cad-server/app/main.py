@@ -1,22 +1,26 @@
 """CAD(DWG/DXF) → PDF 변환 서버 (시험용).
 
-- POST /convert  : 파일 하나(form 필드 이름 file) → PDF
+- POST /convert  : 도면(form 필드 file) + 외부참조 파일들(xrefs, 여러 개·ZIP 가능) → PDF
+                   변환 정보(페이지, 못 찾은 외부참조)는 X-Convert-Info 헤더(URL 인코딩 JSON)
 - GET  /         : 브라우저에서 바로 시험해 보는 올리기 화면
 - GET  /health   : 상태 확인
 
 보안·정리
-- 파일 크기 제한(MAX_UPLOAD_MB, 기본 30MB)
+- 파일 크기 제한(MAX_UPLOAD_MB, 기본 60MB, 도면+외부참조+ZIP 풀린 크기 합계)
 - 올린 파일과 결과 PDF는 응답을 보낸 즉시 지움. 혹시 남은 것도 10분마다 지움
 - 한 번에 1건만 변환(무료 서버 메모리 보호), IP당 시간당 횟수 제한
 """
 from __future__ import annotations
 
 import asyncio
+import json
 import logging
 import os
 import shutil
 import time
+import unicodedata
 import uuid
+import zipfile
 from contextlib import asynccontextmanager
 from collections import defaultdict, deque
 from pathlib import Path
@@ -30,7 +34,7 @@ from starlette.background import BackgroundTask
 
 from .engines import ConvertError, ConvertOptions, get_engine
 
-MAX_MB = int(os.environ.get("MAX_UPLOAD_MB", "30"))
+MAX_MB = int(os.environ.get("MAX_UPLOAD_MB", "60"))  # 도면 + 외부참조 합계
 TIMEOUT = int(os.environ.get("CONVERT_TIMEOUT", "150"))
 PER_HOUR = int(os.environ.get("CONVERTS_PER_HOUR", "30"))
 JOBS = Path(os.environ.get("JOB_DIR", "/tmp/cad-jobs"))
@@ -61,7 +65,7 @@ app.add_middleware(
     allow_origins=ORIGINS,
     allow_methods=["GET", "POST"],
     allow_headers=["*"],
-    expose_headers=["Content-Disposition"],
+    expose_headers=["Content-Disposition", "X-Convert-Info", "X-Convert-Seconds"],
 )
 
 busy = asyncio.Semaphore(1)
@@ -106,36 +110,95 @@ async def health() -> dict:
     return {"ok": True, "engine": engine.name, "engine_version": engine.version(), "max_upload_mb": MAX_MB}
 
 
+async def save_upload(up: UploadFile, dest: Path, budget: list[int]) -> int:
+    """budget[0] = 남은 바이트. 넘으면 OverflowError"""
+    size = 0
+    with dest.open("wb") as fh:
+        while chunk := await up.read(1024 * 1024):
+            size += len(chunk)
+            budget[0] -= len(chunk)
+            if budget[0] < 0:
+                raise OverflowError
+            fh.write(chunk)
+    return size
+
+
+def safe_name(name: str) -> str:
+    name = unicodedata.normalize("NFC", Path(name.replace("\\", "/")).name).strip()
+    return "".join(ch for ch in name if ch not in '<>:"|?*\x00') or "file"
+
+
+def unzip_cad(zpath: Path, files: Path, budget: list[int]) -> None:
+    """ZIP 안의 DWG/DXF만 꺼낸다(폴더 구조는 버리고 이름만). 압축 폭탄 막기: 풀린 크기도 제한에 넣음"""
+    try:
+        zf = zipfile.ZipFile(zpath)
+    except zipfile.BadZipFile:
+        raise ConvertError("ZIP 파일을 열 수 없어요.")
+    with zf:
+        for zi in zf.infolist():
+            if zi.is_dir():
+                continue
+            raw = zi.filename
+            if not (zi.flag_bits & 0x800):  # 윈도우 탐색기 ZIP은 한글 이름이 CP949
+                try:
+                    raw = zi.filename.encode("cp437").decode("cp949")
+                except (UnicodeEncodeError, UnicodeDecodeError):
+                    pass
+            name = safe_name(raw)
+            if Path(name).suffix.lower() not in ALLOWED_EXT:
+                continue
+            budget[0] -= zi.file_size
+            if budget[0] < 0:
+                raise OverflowError
+            dest = files / name
+            if dest.exists():
+                continue  # 같은 이름은 처음 것만
+            with zf.open(zi) as src, dest.open("wb") as out:
+                shutil.copyfileobj(src, out, 1024 * 1024)
+
+
 @app.post("/convert")
 async def convert(
     request: Request,
     file: UploadFile = File(...),
+    xrefs: list[UploadFile] = File(default=[]),
     color: str = Form("gray"),
-    pages: str = Form("all"),
+    pages: str = Form("auto"),
 ):
-    name = Path(file.filename or "drawing.dwg").name
+    name = safe_name(file.filename or "drawing.dwg")
     ext = Path(name).suffix.lower()
     if ext not in ALLOWED_EXT:
-        return err(415, "DWG 또는 DXF 파일만 바꿀 수 있어요.")
+        return err(415, "도면은 DWG 또는 DXF 파일이어야 해요.")
     if not rate_ok(client_ip(request)):
         return err(429, f"한 시간에 {PER_HOUR}번까지 바꿀 수 있어요. 잠시 뒤에 다시 해 주세요.")
 
     job = JOBS / uuid.uuid4().hex
-    job.mkdir(parents=True)
+    files = job / "files"
+    files.mkdir(parents=True)
     src = job / f"input{ext}"
     out = job / "output.pdf"
     keep = False
+    budget = [MAX_MB * 1024 * 1024]
+    too_big = err(413, f"파일이 너무 커요. 모두 합쳐 {MAX_MB}MB까지 올릴 수 있어요.")
     try:
         # 크기 제한을 넘으면 끝까지 받지 않고 바로 멈춘다
-        size = 0
-        with src.open("wb") as fh:
-            while chunk := await file.read(1024 * 1024):
-                size += len(chunk)
-                if size > MAX_MB * 1024 * 1024:
-                    return err(413, f"파일이 너무 커요. {MAX_MB}MB까지 올릴 수 있어요.")
-                fh.write(chunk)
-        if size == 0:
-            return err(400, "빈 파일이에요.")
+        try:
+            if await save_upload(file, src, budget) == 0:
+                return err(400, "빈 파일이에요.")
+            for up in xrefs:
+                xn = safe_name(up.filename or "")
+                xe = Path(xn).suffix.lower()
+                if xe == ".zip":
+                    zp = job / "xref.zip"
+                    await save_upload(up, zp, budget)
+                    unzip_cad(zp, files, budget)
+                    zp.unlink(missing_ok=True)
+                elif xe in ALLOWED_EXT:
+                    await save_upload(up, files / xn, budget)
+        except OverflowError:
+            return too_big
+        except ConvertError as exc:
+            return err(422, str(exc))
 
         try:
             await asyncio.wait_for(busy.acquire(), timeout=60)
@@ -144,7 +207,7 @@ async def convert(
         try:
             opts = ConvertOptions(color=color, pages=pages, timeout=TIMEOUT)
             started = time.monotonic()
-            await run_in_threadpool(engine.convert, src, out, job, opts)
+            res = await run_in_threadpool(engine.convert, src, files, out, job, opts)
             took = time.monotonic() - started
         except ConvertError as exc:
             return err(422, str(exc))
@@ -163,12 +226,20 @@ async def convert(
                 "Content-Disposition": f"inline; filename*=UTF-8''{quote(pdf_name)}",
                 "X-Convert-Seconds": f"{took:.1f}",
                 "X-Engine": engine.name,
+                # 한글이 들어가므로 URL 인코딩한 JSON
+                "X-Convert-Info": quote(json.dumps({
+                    "mode": res.mode, "pages": res.pages,
+                    "xrefs": res.xrefs, "missing_xrefs": res.missing_xrefs,
+                    "fonts_replaced": res.fonts_replaced,
+                }, ensure_ascii=False)),
                 "Cache-Control": "no-store",
             },
             background=BackgroundTask(shutil.rmtree, job, ignore_errors=True),
         )
     finally:
         await file.close()
+        for up in xrefs:
+            await up.close()
         if not keep:
             shutil.rmtree(job, ignore_errors=True)
 
