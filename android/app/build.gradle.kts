@@ -27,6 +27,13 @@ android {
         // flag during build.
         versionCode = flutter.versionCode
         versionName = flutter.versionName
+        // 시험판: FDV_TEST_BUILD=1 이면 다른 앱 ID·이름으로 만들어 원래 앱 옆에 따로 설치된다
+        val testBuild = System.getenv("FDV_TEST_BUILD") == "1"
+        if (testBuild) {
+            applicationIdSuffix = ".test"
+            versionNameSuffix = "-test"
+        }
+        manifestPlaceholders["appLabel"] = if (testBuild) "ecoviewer 시험판" else "ecoviewer"
         externalNativeBuild {
             cmake {
                 arguments += listOf("-DCMAKE_BUILD_TYPE=Release")

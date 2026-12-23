@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 import 'dart:typed_data';
 
 import 'package:path/path.dart' as p;
@@ -30,9 +31,12 @@ import '../widgets/split_pane_scope.dart';
 /// - 메모 모드: 한 페이지씩, 손가락 하나로 그리고 두 손가락으로 확대한다.
 /// - 메모는 기기에 자동 보관되어 같은 문서를 다시 열면 이어진다.
 class ViewerScreen extends StatefulWidget {
-  const ViewerScreen({super.key, required this.document, this.notice});
+  const ViewerScreen({super.key, required this.document, this.notice, this.initialPage});
 
   final OpenedDocument document;
+
+  /// 처음 열 쪽 (1부터). 해설서 원문 쪽 보기 등
+  final int? initialPage;
   final String? notice;
 
   @override
@@ -41,6 +45,12 @@ class ViewerScreen extends StatefulWidget {
 
 class _ViewerScreenState extends State<ViewerScreen> {
   DocumentMemo _memo = DocumentMemo();
+
+  /// 열 때 이미 있던 메모 (JSON). "저장 안 함"으로 닫으면 이 상태로 되돌린다
+  String? _openedMemo;
+
+  /// "저장 안 함"으로 닫는 중: 닫을 때 자동 보관하지 않음
+  bool _discarding = false;
   final PdfViewerController _pdfController = PdfViewerController();
 
   PdfDocument? _pdf;
@@ -50,7 +60,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
   bool _memoMode = false;
   bool _unsavedCopy = false; // 사본으로 아직 저장 안 한 변경이 있는지
-  int _page = 1; // 1부터
+  late int _page = widget.initialPage ?? 1; // 1부터
   MemoTool _tool = MemoTool.pen;
   Color _color = penColors.first;
   final ShapeSettings _shape = ShapeSettings();
@@ -89,6 +99,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
 
   Future<void> _load() async {
     final memo = await MemoStore.load(widget.document);
+    _openedMemo = memo.isBlank ? null : jsonEncode(memo.toJson());
     if (mounted) setState(() => _memo = memo);
     try {
       if (_isPdf) {
@@ -163,7 +174,7 @@ class _ViewerScreenState extends State<ViewerScreen> {
   void dispose() {
     _focusTimer?.cancel();
     _saveTimer?.cancel();
-    MemoStore.save(widget.document, _memo);
+    if (!_discarding) MemoStore.save(widget.document, _memo);
     _pdf?.dispose();
     _zoom.dispose();
     _draft.dispose();
@@ -177,7 +188,20 @@ class _ViewerScreenState extends State<ViewerScreen> {
       _repaint++;
     });
     _saveTimer?.cancel();
-    _saveTimer = Timer(const Duration(milliseconds: 800), () => MemoStore.save(widget.document, _memo));
+    _saveTimer = Timer(const Duration(milliseconds: 800), () {
+      if (!_discarding) MemoStore.save(widget.document, _memo);
+    });
+  }
+
+  /// 이번에 쓴 메모를 버리고 열 때 상태로 되돌려 보관
+  Future<void> _discardChanges() async {
+    _discarding = true;
+    _saveTimer?.cancel();
+    final before = _openedMemo;
+    await MemoStore.save(
+      widget.document,
+      before == null ? DocumentMemo() : DocumentMemo.fromJson(jsonDecode(before) as Map<String, dynamic>),
+    );
   }
 
   void _toggleMemo() {
@@ -213,11 +237,12 @@ class _ViewerScreenState extends State<ViewerScreen> {
   Future<void> _place(MemoTool tool, Offset pos) async {
     final pageIndex = _page - 1;
     if (tool == MemoTool.pin) {
-      final text = await askMemoText(context, title: '위치 메모 ${_memo.allPins.length + 1}');
-      if (text == null || text.trim().isEmpty) return;
+      final r = await askMemoContent(context, title: '위치 메모 ${_memo.allPins.length + 1}');
+      if (r == null || (r.text.trim().isEmpty && r.images.isEmpty)) return;
+      final text = r.text;
       // 흰색·아주 밝은 색 핀은 도면에서 안 보이므로 빨강으로
       final pinColor = _color.computeLuminance() > 0.7 ? penColors.first : _color;
-      final pin = _memo.addPin(pageIndex, pos, text.trim(), pinColor);
+      final pin = _memo.addPin(pageIndex, pos, text.trim(), pinColor, images: r.images, refs: r.refs);
       _changed();
       _flash(pin.number);
     } else {
@@ -368,9 +393,10 @@ class _ViewerScreenState extends State<ViewerScreen> {
     if (!mounted) return;
     switch (action) {
       case PinAction.edit:
-        final text = await askMemoText(context, title: '위치 메모 ${pin.number} 수정', initial: pin.text);
-        if (text != null && text.trim().isNotEmpty && text.trim() != pin.text) {
-          _memo.editPin(pin, text.trim());
+        final r = await askMemoContent(context,
+            title: '위치 메모 ${pin.number} 수정', initial: pin.text, initialImages: pin.images, initialRefs: pin.refs);
+        if (r != null && (r.text.trim().isNotEmpty || r.images.isNotEmpty)) {
+          _memo.editPin(pin, r.text.trim(), images: r.images, refs: r.refs);
           _changed();
         }
       case PinAction.delete:
@@ -426,7 +452,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
   Future<void> _save() async {
     MemoStore.save(widget.document, _memo);
     final saved = await showSaveCopySheet(context, widget.document, _memo);
-    if (saved == true) setState(() => _unsavedCopy = false);
+    if (saved == true) {
+      // 사본에 담긴 상태까지는 "저장 안 함"으로 닫아도 남긴다
+      _openedMemo = _memo.isBlank ? null : jsonEncode(_memo.toJson());
+      setState(() => _unsavedCopy = false);
+    }
   }
 
   Future<bool> _confirmLeave() async {
@@ -435,9 +465,14 @@ class _ViewerScreenState extends State<ViewerScreen> {
       context: context,
       builder: (ctx) => AlertDialog(
         title: const Text('메모를 사본으로 저장할까요?'),
-        content: const Text('메모는 이 기기에 남아 있어서 다시 열면 이어서 볼 수 있어요. NAS에 공유하려면 사본으로 저장하세요.'),
+        content: const Text('저장하지 않으면 이번에 쓴 메모는 지워지고 닫혀요.'),
         actions: [
-          TextButton(onPressed: () => Navigator.pop(ctx, 'leave'), child: const Text('나중에')),
+          TextButton(onPressed: () => Navigator.pop(ctx), child: const Text('취소')),
+          TextButton(
+            onPressed: () => Navigator.pop(ctx, 'leave'),
+            style: TextButton.styleFrom(foregroundColor: const Color(0xFFB3261E)),
+            child: const Text('저장 안 함'),
+          ),
           FilledButton(onPressed: () => Navigator.pop(ctx, 'save'), child: const Text('사본 저장')),
         ],
       ),
@@ -446,7 +481,11 @@ class _ViewerScreenState extends State<ViewerScreen> {
       await _save();
       return !_unsavedCopy;
     }
-    return r == 'leave';
+    if (r == 'leave') {
+      await _discardChanges();
+      return true;
+    }
+    return false;
   }
 
   @override

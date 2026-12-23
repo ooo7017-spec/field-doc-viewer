@@ -1,0 +1,123 @@
+name: 시험판 (해설서 기능) — 원래 앱·웹과 따로
+
+# 이 브랜치의 새 기능을 원래 앱·웹에 넣기 전에 따로 써 보기 위한 빌드.
+# - 안드로이드: 앱 ID ...field_doc_viewer.test, 이름 "ecoviewer 시험판" → 원래 앱 옆에 따로 설치, 메모·설정도 따로
+# - 웹: Cloudflare 미리보기 주소(https://manual-test.<웹 주소>) → 원래 주소(ecoviewer.pages.dev)는 그대로
+on:
+  push:
+    branches: [claude/project-thread-dsb84m]
+  workflow_dispatch:
+
+concurrency:
+  group: manual-test-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  apk:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      - name: 빌드 서버 메모리·디스크 여유 확보
+        run: |
+          sudo rm -rf /usr/share/dotnet /opt/ghc /usr/local/share/boost "$AGENT_TOOLSDIRECTORY/CodeQL" || true
+          sudo swapoff -a || true
+          sudo fallocate -l 8G /mnt/swapfile && sudo chmod 600 /mnt/swapfile
+          sudo mkswap /mnt/swapfile && sudo swapon /mnt/swapfile
+
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: '17'
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+          cache: true
+
+      - name: 서명 키 준비
+        env:
+          ANDROID_KEYSTORE_BASE64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
+        run: |
+          if [ -n "$ANDROID_KEYSTORE_BASE64" ]; then
+            echo "$ANDROID_KEYSTORE_BASE64" | base64 -d > android/app/upload.jks
+          fi
+
+      - name: 시험판 APK 만들기
+        env:
+          FDV_TEST_BUILD: '1'
+          ANDROID_KEYSTORE_PASSWORD: ${{ secrets.ANDROID_KEYSTORE_PASSWORD }}
+        run: |
+          flutter pub get
+          flutter build apk --release
+          mv build/app/outputs/flutter-apk/app-release.apk ecoviewer-test.apk
+
+      - name: 시험판 APK 올리기
+        uses: actions/upload-artifact@v4
+        with:
+          name: ecoviewer-test-apk
+          path: ecoviewer-test.apk
+          retention-days: 30
+
+  web:
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          submodules: recursive
+
+      # 도면 읽기 부품(LibreDWG → WebAssembly). 소스가 같으면 저장해 둔 것을 다시 쓴다
+      - name: 도면 읽기 엔진 버전
+        id: dwg
+        run: echo "sha=$(git rev-parse HEAD:native/libredwg)" >> "$GITHUB_OUTPUT"
+
+      - name: 도면 읽기 부품 저장본 찾기
+        id: wasm-cache
+        uses: actions/cache@v4
+        with:
+          path: web/dwg/dwgview.*
+          key: dwgview-wasm-${{ steps.dwg.outputs.sha }}-${{ hashFiles('native/dwgview.c', 'native/wasm/CMakeLists.txt', 'native/wasm/build.sh') }}
+
+      - uses: mymindstorm/setup-emsdk@v14
+        if: steps.wasm-cache.outputs.cache-hit != 'true'
+        with:
+          version: 7.0.5
+
+      - name: 도면 읽기 부품 만들기 (WebAssembly)
+        if: steps.wasm-cache.outputs.cache-hit != 'true'
+        run: |
+          sudo apt-get install -y ninja-build
+          JOBS=4 ./native/wasm/build.sh
+
+      - uses: subosito/flutter-action@v2
+        with:
+          flutter-version: '3.50.2'
+          channel: stable
+          cache: true
+
+      - name: 웹 앱 만들기
+        run: |
+          flutter pub get --enforce-lockfile
+          flutter build web --release --no-web-resources-cdn --no-wasm-dry-run
+          sed -i "s/window.fdvBuild || '1'/window.fdvBuild || '${GITHUB_SHA::8}'/" build/web/fdv.js
+          ls -la build/web build/web/dwg
+
+      # 원래 웹(--branch=main)은 건드리지 않고 미리보기 가지(manual-test)로만 올림
+      - name: 시험판 웹 미리보기 배포
+        env:
+          CLOUDFLARE_API_TOKEN: ${{ secrets.CLOUDFLARE_API_TOKEN }}
+          CLOUDFLARE_ACCOUNT_ID: ${{ secrets.CLOUDFLARE_ACCOUNT_ID }}
+        run: |
+          if [ -z "$CLOUDFLARE_API_TOKEN" ] || [ -z "$CLOUDFLARE_ACCOUNT_ID" ]; then
+            echo "::warning::Cloudflare 비밀값이 없어 배포를 건너뜁니다"
+            exit 0
+          fi
+          printf "window.fdvSite = {\n  moveTo: '',\n  trusted: []\n};\n" > build/web/site.js
+          npx --yes wrangler@4 pages deploy build/web --project-name=ecoviewer --branch=manual-test --commit-dirty=true | tee deploy.log
+          URL=$(grep -oE 'https://[a-z0-9.-]+\.pages\.dev' deploy.log | tail -1)
+          echo "::notice::시험판 웹 주소: https://manual-test.ecoviewer.pages.dev (이번 배포: $URL)"

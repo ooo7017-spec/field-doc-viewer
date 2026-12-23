@@ -1,0 +1,34 @@
+# 녹색건축인증(G-SEED) 해설서 (파일 이름 앞머리: GSEED_)
+# 신축 주거용·비주거용은 같은 설정을 쓰고 id·이름만 다르게 (아래 gseed_res.toml 은 이 파일을 불러 씀)
+# 구성: 개요(G-SEED 소개) / 전문분야 1~8, ID / 인증항목 1.1, 1.2 …
+
+id = "gseed_nonres"
+name = "G-SEED 해설서 (신축 비주거)"
+publisher = "국토교통부 · 환경부"
+page_offset = 0
+skip_pages = ""
+# PDF 책갈피는 전문분야까지만 있어서 쓰지 않고 아래 규칙으로 나눔
+use_outline = "no"
+# 항목 제목이 쪽 위 표 상자 안에 있음
+headings_in_boxes = true
+drop_patterns = ['^\s*-?\s*\d{1,4}\s*-?\s*$', '^녹색건축 인증기준 20\d\d', '^신축 (비)?주거용 건축물\s*\d*$']
+
+# 1단계: 전문분야 ("전문분야 1 토지이용 및 교통", 분야 첫 장 "1. 토지이용 및 교통")
+[[headings]]
+level = 1
+pattern = '전문분야\s*(?P<no>\d+|ID)\s+(?P<title>.+)'
+max_len = 40
+bold = true
+
+[[headings]]
+level = 1
+pattern = '(?P<no>\d|ID)\.\s+(?P<title>.+)'
+max_len = 30
+min_size = 1.8
+
+# 2단계: 인증항목 ("1.1 기존대지의 생태학적 가치 인증항목")
+[[headings]]
+level = 2
+pattern = '(?P<no>(?:\d|ID)\.\d{1,2})\s+(?P<title>.+?)\s*(?:인증항목|평가항목|필수항목|가산항목)?$'
+max_len = 60
+bold = true

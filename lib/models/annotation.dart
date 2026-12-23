@@ -1,6 +1,7 @@
 import 'dart:math' as math;
 import 'dart:ui';
 
+import 'manual.dart';
 import 'memo_shape.dart';
 
 /// 메모 도구 종류.
@@ -81,7 +82,11 @@ class PinNote {
     required this.text,
     required this.color,
     DateTime? createdAt,
-  }) : createdAt = createdAt ?? DateTime.now();
+    List<String>? images,
+    List<ManualRef>? refs,
+  })  : createdAt = createdAt ?? DateTime.now(),
+        images = images ?? [],
+        refs = refs ?? [];
 
   /// 문서 안에서 붙는 번호 (1, 2, 3…). 지워도 다른 핀 번호는 바뀌지 않는다.
   final int number;
@@ -92,12 +97,20 @@ class PinNote {
   final Color color;
   final DateTime createdAt;
 
+  /// 붙인 그림 (해설서에서 넣은 그림 등). 앱 폴더 안 파일 경로
+  List<String> images;
+
+  /// 해설서 출처 (메모 오른쪽 아래에 작게, 누르면 그 쪽)
+  List<ManualRef> refs;
+
   Map<String, dynamic> toJson() => {
         'n': number,
         'o': _offJ(position),
         't': text,
         'c': color.toARGB32(),
         'd': createdAt.toIso8601String(),
+        if (images.isNotEmpty) 'im': images,
+        if (refs.isNotEmpty) 'rf': [for (final r in refs) r.toJson()],
       };
 
   factory PinNote.fromJson(Map<String, dynamic> j) => PinNote(
@@ -106,6 +119,8 @@ class PinNote {
         text: j['t'] as String,
         color: Color(j['c'] as int),
         createdAt: DateTime.tryParse(j['d'] as String? ?? ''),
+        images: [for (final e in (j['im'] as List? ?? const [])) '$e'],
+        refs: ManualRef.listFrom(j['rf']),
       );
 }
 
@@ -339,8 +354,10 @@ class DocumentMemo {
     _history.add(_HistoryEntry.added(pageIndex, n));
   }
 
-  PinNote addPin(int pageIndex, Offset position, String text, Color color) {
-    final pin = PinNote(number: ++_lastPinNumber, position: position, text: text, color: color);
+  PinNote addPin(int pageIndex, Offset position, String text, Color color,
+      {List<String>? images, List<ManualRef>? refs}) {
+    final pin =
+        PinNote(number: ++_lastPinNumber, position: position, text: text, color: color, images: images, refs: refs);
     page(pageIndex).pins.add(pin);
     _history.add(_HistoryEntry.added(pageIndex, pin));
     return pin;
@@ -365,10 +382,15 @@ class DocumentMemo {
     scales.forEach((i, s) => page(i).scale = s);
   }
 
-  void editPin(PinNote pin, String text) {
+  void editPin(PinNote pin, String text, {List<String>? images, List<ManualRef>? refs}) {
     final before = pin.text;
+    final beforeImages = pin.images, beforeRefs = pin.refs;
     pin.text = text;
-    _history.add(_HistoryEntry.edited(pin, before));
+    if (images != null) pin.images = images;
+    if (refs != null) pin.refs = refs;
+    _history.add(_HistoryEntry.edited(pin, before)
+      ..previousImages = beforeImages
+      ..previousRefs = beforeRefs);
   }
 
   void removePin(int pageIndex, PinNote pin) {
@@ -475,6 +497,8 @@ class DocumentMemo {
     final item = h.item;
     if (h.kind == _Kind.edited) {
       (item as PinNote).text = h.previousText!;
+      if (h.previousImages != null) item.images = h.previousImages!;
+      if (h.previousRefs != null) item.refs = h.previousRefs!;
       return;
     }
     if (h.kind == _Kind.renamed) {
@@ -561,4 +585,8 @@ class _HistoryEntry {
   final int? index;
   final String? previousText;
   final Map<int, PageScale?>? previousScales;
+
+  /// 핀 수정 전 그림 목록 (되돌리기용)
+  List<String>? previousImages;
+  List<ManualRef>? previousRefs;
 }
